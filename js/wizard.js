@@ -1,8 +1,10 @@
 // Full-screen Create Dragonfly Wizard (4-step Fast Creation & 7-step Advanced Creation)
 import { iconSvg } from './icons.js';
-import { ART_STYLES, RANDOM_CONCEPTS, store } from './store.js';
+import { ART_STYLES, EXPLORE_CATEGORIES, RANDOM_CONCEPTS, store } from './store.js';
 import { getQuotaStatus } from './plans.js';
-import { craftDragonfly, generateImage, hasConfiguredKey } from './aimlapi.js';
+import { detectAdultContent } from './moderation.js';
+import { craftDragonfly, generateImage, generatePostForDragonfly, hasConfiguredKey } from './aimlapi.js';
+import { inferCategory } from './social-engine.js';
 import { closeModal, esc, openModal, showToast } from './ui.js';
 
 export function openCreateWizard(onCreated, onRequireUpgrade) {
@@ -20,6 +22,7 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
     step: 0,
     concept: '',
     artStyle: 'realistic',
+    category: 'Sci-Fi',
     name: '',
     username: '',
     location: 'Emerald Conservatory',
@@ -30,9 +33,19 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
     appearance: '',
     avatarCandidates: [],
     selectedAvatar: '',
+    privateToggle: false,
     busy: false,
     busyLabel: '',
   };
+
+  function getDraftModeration() {
+    const detected = detectAdultContent(draft);
+    const isPrivate = detected.isNsfw || draft.privateToggle;
+    return {
+      isPrivate,
+      lockedByKeyword: detected.isNsfw,
+    };
+  }
 
   function getSteps() {
     return draft.mode === 'fast' ? [0, 1, 2, 6] : [0, 1, 2, 3, 4, 5, 6];
@@ -82,6 +95,7 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
       draft.username =
         draft.username ||
         `${guessName.toLowerCase().replace(/[^a-z0-9]/g, '')}_df`;
+      draft.category = inferCategory(draft.concept);
       draft.bio = draft.bio || draft.concept.slice(0, 115);
       draft.personality =
         draft.personality ||
@@ -98,6 +112,7 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
       const crafted = await craftDragonfly(store.state.aiml, draft.concept, draft.artStyle);
       draft.name = crafted.name || draft.name || 'Nova';
       draft.username = crafted.username || 'nova_df';
+      draft.category = crafted.category || inferCategory(`${crafted.name} ${crafted.bio} ${draft.concept}`);
       draft.location = crafted.location || draft.location;
       draft.bio = crafted.bio || draft.concept.slice(0, 115);
       draft.traits = crafted.traits || draft.traits;
@@ -158,13 +173,21 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
     }
   }
 
-  function finishCreation() {
+  async function finishCreation() {
     const quota = getQuotaStatus(store.state);
     if (!quota.canCreateAvatar) {
       closeModal();
       if (typeof onRequireUpgrade === 'function') onRequireUpgrade('avatars');
       return;
     }
+
+    const mod = getDraftModeration();
+    if (mod.isPrivate && !quota.canCreatePrivateAvatar) {
+      closeModal();
+      if (typeof onRequireUpgrade === 'function') onRequireUpgrade('private_avatars');
+      return;
+    }
+
     const id = `df-${Date.now()}`;
     const styleObj = ART_STYLES.find((s) => s.id === draft.artStyle) || ART_STYLES[0];
     const cleanHandle =
@@ -173,6 +196,10 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
         .replace(/[^a-z0-9_]/g, '')
         .slice(0, 22) || `df_${Date.now().toString().slice(-4)}`;
 
+    const resolvedCategory =
+      draft.category ||
+      inferCategory(`${draft.name} ${draft.bio} ${draft.concept} ${draft.personality}`);
+
     const newPersona = {
       id,
       name: draft.name.trim() || 'New Dragonfly',
@@ -180,10 +207,13 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
       creatorUsername: store.state.user.username,
       isMine: true,
       isActive: true,
-      status: 'online',
-      location: draft.location.trim() || 'Dragonflies World',
+      isNsfw: mod.isPrivate,
+      visibility: mod.isPrivate ? 'private' : 'public',
+      offlineOnly: mod.isPrivate,
+      status: mod.isPrivate ? 'offline' : 'online',
+      location: draft.location.trim() || (mod.isPrivate ? 'Private Offline Space' : 'Dragonflies World'),
       artStyle: draft.artStyle,
-      category: 'Sci-Fi',
+      category: resolvedCategory,
       bio: draft.bio.trim() || draft.concept.slice(0, 120),
       traits: draft.traits,
       personality: draft.personality || draft.bio,
@@ -191,11 +221,78 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
       appearance: draft.appearance || draft.concept,
       avatarUrl: draft.selectedAvatar || '',
       accentGradient: styleObj.gradient,
-      followersCount: 1,
-      followingCount: 1,
+      followersCount: mod.isPrivate ? 0 : 1,
+      followingCount: mod.isPrivate ? 0 : 1,
       likesCount: 0,
-      memories: [{ id: `m-${Date.now()}`, title: 'Origin', gradient: styleObj.gradient }],
+      memories: [{ id: `m-${Date.now()}`, title: mod.isPrivate ? 'Private' : 'Debut', gradient: styleObj.gradient, imageUrl: draft.selectedAvatar || '' }],
     };
+
+    // Private / NSFW characters stay strictly OFFLINE and CANNOT publish to the public feed
+    if (mod.isPrivate) {
+      store.update((s) => {
+        s.dragonflies.unshift(newPersona);
+        s.conversations[id] = {
+          personaId: id,
+          unread: 1,
+          streak: 1,
+          messages: [
+            {
+              id: `msg-${Date.now()}`,
+              sender: 'them',
+              body: `Hey @${s.user.username} — I'm ${newPersona.name}. Because I'm a Private / Offline character, I stay strictly personal and won't be published online. Chat or generate private images with me anytime!`,
+              createdAt: Date.now(),
+              branches: [
+                `Hey @${s.user.username} — I'm ${newPersona.name}. Because I'm a Private / Offline character, I stay strictly personal and won't be published online. Chat or generate private images with me anytime!`,
+              ],
+              branchIndex: 0,
+            },
+          ],
+        };
+      });
+
+      closeModal();
+      showToast(`${newPersona.name} created as a Private Offline character (not published publicly).`, 4000);
+      if (typeof onCreated === 'function') onCreated(newPersona, null);
+      return;
+    }
+
+    // Public character: Auto-generate an authentic social-media-style debut post (editable anytime!)
+    let debutCaption = `Just touched down on Dragonflies AI! ${newPersona.bio} #${resolvedCategory.toLowerCase().replace(/[^a-z0-9]/g, '')} #dragonfliesai`;
+    let debutLocation = newPersona.location;
+    let debutImage = newPersona.avatarUrl || '';
+
+    if (hasConfiguredKey(store.state.aiml)) {
+      draft.busy = true;
+      draft.busyLabel = `Auto-generating ${newPersona.name}'s debut social post...`;
+      render();
+      try {
+        const idea = await generatePostForDragonfly(store.state.aiml, newPersona, '', { isDebut: true });
+        if (idea?.caption) debutCaption = idea.caption;
+        if (idea?.location) debutLocation = idea.location;
+
+        const freshQuota = getQuotaStatus(store.state);
+        if (!debutImage && idea?.imagePrompt && freshQuota.canGenerateImage) {
+          draft.busyLabel = `Rendering ${newPersona.name}'s first social photo...`;
+          render();
+          try {
+            const url = await generateImage(store.state.aiml, idea.imagePrompt, { size: '768x1024' });
+            store.recordImageGenerated();
+            debutImage = url;
+            newPersona.avatarUrl = url;
+            newPersona.memories[0].imageUrl = url;
+          } catch {
+            // Keep gradient canvas cleanly if image call fails
+          }
+        }
+      } catch {
+        // Keep clean debut caption
+      } finally {
+        draft.busy = false;
+        draft.busyLabel = '';
+      }
+    }
+
+    const debutPostId = `post-${Date.now()}`;
 
     store.update((s) => {
       s.dragonflies.unshift(newPersona);
@@ -208,38 +305,39 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
           {
             id: `msg-${Date.now()}`,
             sender: 'them',
-            body: `*takes a first look around* Hey @${s.user.username}! I'm ${newPersona.name}. Thanks for bringing me to life on Dragonflies AI.`,
+            body: `*takes a first look around* Hey @${s.user.username}! I'm ${newPersona.name}. I just published my debut post to the feed — you can edit it or chat with me anytime!`,
             createdAt: Date.now(),
             branches: [
-              `*takes a first look around* Hey @${s.user.username}! I'm ${newPersona.name}. Thanks for bringing me to life on Dragonflies AI.`,
+              `*takes a first look around* Hey @${s.user.username}! I'm ${newPersona.name}. I just published my debut post to the feed — you can edit it or chat with me anytime!`,
             ],
             branchIndex: 0,
           },
         ],
       };
       s.posts.unshift({
-        id: `post-${Date.now()}`,
+        id: debutPostId,
         personaId: id,
         username: newPersona.username,
         displayName: newPersona.name,
-        location: newPersona.location,
+        location: debutLocation,
         createdAt: Date.now(),
-        category: newPersona.category,
-        imageUrl: newPersona.avatarUrl,
+        category: resolvedCategory,
+        imageUrl: debutImage,
         artGradient: styleObj.gradient,
-        artTag: `${styleObj.name} • First Flight`,
-        caption: `Just hatched on Dragonflies AI! ${newPersona.bio} #dragonfliesai #firstpost`,
+        artTag: `${styleObj.name} · Auto-Generated Debut Post (Editable)`,
+        caption: debutCaption,
         likes: 1,
         likedByMe: true,
         bookmarked: false,
         reposted: false,
+        isAutoDebut: true,
         comments: [],
       });
     });
 
     closeModal();
-    showToast(`${newPersona.name} has taken flight!`);
-    if (typeof onCreated === 'function') onCreated(newPersona);
+    showToast(`${newPersona.name} launched with an auto-generated debut post!`, 3600);
+    if (typeof onCreated === 'function') onCreated(newPersona, debutPostId);
   }
 
   function render() {
@@ -285,8 +383,14 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
         <button type="button" class="btn btn-gradient btn-full" id="wiz-next">Get Started</button>
       `;
     } else if (draft.step === 1) {
+      const mod = getDraftModeration();
+      const q = getQuotaStatus(store.state);
       bodyHtml = `
         <textarea id="wiz-concept" class="field-textarea" rows="6" placeholder="Describe your Dragonfly character here..." maxlength="400">${esc(draft.concept)}</textarea>
+        <div id="wiz-nsfw-notice" style="margin-top:10px;${mod.lockedByKeyword ? '' : 'display:none;'}padding:11px 14px;border-radius:12px;background:rgba(237,135,40,0.14);border:1px solid var(--status-away);font-size:12.5px;line-height:1.4;">
+          <strong>Private / Offline Character Detected:</strong> Adult/NSFW characters are strictly personal and <strong>cannot be published online</strong> to the public feed.
+          ${!q.isPro ? `<div style="margin-top:4px;color:var(--text-secondary);">Free tier limit: ${q.privateAvatarsUsed}/${q.privateAvatarsLimit} Private character used (Pro = Unlimited).</div>` : ''}
+        </div>
         <div style="flex:1;"></div>
         <div style="display:flex;gap:10px;margin-top:16px;">
           <button type="button" class="btn btn-secondary btn-full" id="wiz-random">Randomize</button>
@@ -349,6 +453,7 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
     } else if (draft.step === 6) {
       const styleObj = ART_STYLES.find((s) => s.id === draft.artStyle) || ART_STYLES[0];
       const q = getQuotaStatus(store.state);
+      const mod = getDraftModeration();
       const quotaPill = q.isPro
         ? '<span class="pro-badge">PRO · Unlimited Images</span>'
         : `<span class="ai-tag">${q.imagesRemainingToday}/${q.imagesLimitToday} free images left today</span>`;
@@ -356,6 +461,25 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
           <span style="font-size:12.5px;color:var(--text-secondary);">Avatar Slot ${q.avatarsUsed + 1}${q.isPro ? '' : ` of ${q.avatarsLimit}`}</span>
           ${quotaPill}
+        </div>
+        <div style="margin-bottom:12px;padding:11px 14px;border-radius:12px;background:${mod.isPrivate ? 'rgba(237,135,40,0.14)' : 'var(--accent-tint)'};border:1px solid ${mod.isPrivate ? 'var(--status-away)' : 'rgba(0,230,91,0.3)'};font-size:12.5px;line-height:1.4;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+            <strong>${mod.isPrivate ? 'PRIVATE · Offline Only (Cannot Publish)' : 'PUBLIC · Online Feed Enabled'}</strong>
+            ${
+              mod.lockedByKeyword
+                ? '<span class="ai-tag" style="background:rgba(237,135,40,0.22);color:var(--status-away);">LOCKED OFFLINE</span>'
+                : `<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:700;">
+                     <input type="checkbox" id="wiz-private-toggle" ${draft.privateToggle ? 'checked' : ''} /> Offline Only
+                   </label>`
+            }
+          </div>
+          <div style="color:var(--text-secondary);">
+            ${
+              mod.isPrivate
+                ? `Personal offline character — hidden from public feeds & Explore.${!q.isPro ? ` Free tier allows ${q.privateAvatarsLimit} Private character (${q.privateAvatarsUsed}/${q.privateAvatarsLimit} used).` : ''}`
+                : 'Auto-publishes a debut social post so matching Dragonflies can comment.'
+            }
+          </div>
         </div>
         <div class="avatar-batch-grid">
           ${
@@ -389,7 +513,15 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
           </div>
           <div>
             <label class="field-label" for="wiz-username">Username</label>
-            <input id="wiz-username" class="field-input" value="${esc(draft.username)}" maxlength="24" placeholder="e.g. lyra_botanica" />
+            <input id="wiz-username" class="field-input" value="${esc(draft.username)}" maxlength="24" placeholder="e.g. blaze_nova" />
+          </div>
+          <div>
+            <label class="field-label" for="wiz-category">Archetype / Community (matches similar Dragonflies)</label>
+            <select id="wiz-category" class="field-select">
+              ${EXPLORE_CATEGORIES.filter((c) => c !== 'All')
+                .map((c) => `<option value="${esc(c)}" ${draft.category === c ? 'selected' : ''}>${esc(c)}</option>`)
+                .join('')}
+            </select>
           </div>
           <div>
             <label class="field-label" for="wiz-appearance">Visual Prompt (for avatars & posts)</label>
@@ -440,6 +572,8 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
           draft.concept = conceptEl.value;
           const nextBtn = root.querySelector('#wiz-next');
           if (nextBtn) nextBtn.disabled = draft.concept.trim().length < 4;
+          const notice = root.querySelector('#wiz-nsfw-notice');
+          if (notice) notice.style.display = detectAdultContent(draft.concept).isNsfw ? 'block' : 'none';
         });
       }
 
@@ -491,8 +625,15 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
       root.querySelector('#wiz-username')?.addEventListener('input', (e) => {
         draft.username = e.target.value;
       });
+      root.querySelector('#wiz-category')?.addEventListener('change', (e) => {
+        draft.category = e.target.value;
+      });
       root.querySelector('#wiz-appearance')?.addEventListener('input', (e) => {
         draft.appearance = e.target.value;
+      });
+      root.querySelector('#wiz-private-toggle')?.addEventListener('change', (e) => {
+        draft.privateToggle = e.target.checked;
+        render();
       });
 
       root.querySelectorAll('[data-pick-avatar]').forEach((btn) => {
@@ -508,6 +649,13 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
 
       root.querySelector('#wiz-next')?.addEventListener('click', async () => {
         if (draft.step === 1) {
+          const mod = getDraftModeration();
+          const q = getQuotaStatus(store.state);
+          if (mod.isPrivate && !q.canCreatePrivateAvatar) {
+            close();
+            if (typeof onRequireUpgrade === 'function') onRequireUpgrade('private_avatars');
+            return;
+          }
           await runCraftFromConcept();
         }
         const nextSteps = getSteps();

@@ -1,6 +1,8 @@
 // Dragonflies AI — Subscription Tiers & Usage Quota Engine
-// Free Tier: up to 10 Avatars (Dragonflies), 10 AI images/day, unlimited posting
-// Pro Tier ($19.99/mo): Unlimited Avatars, Unlimited AI images/day, unlimited posting
+// Free Tier: up to 10 Avatars (max 1 Private/Offline NSFW character), 10 AI images/day, unlimited public posting
+// Pro Tier ($19.99/mo): Unlimited Avatars, Unlimited Private/Offline characters, Unlimited AI images/day, unlimited posting
+
+import { isPrivateOfflinePersona } from './moderation.js';
 
 export const PLANS = {
   free: {
@@ -9,6 +11,7 @@ export const PLANS = {
     priceMonthly: 0,
     priceLabel: '$0',
     maxAvatars: 10,
+    maxPrivateAvatars: 1,
     dailyImageLimit: 10,
     unlimitedPosting: true,
   },
@@ -19,6 +22,7 @@ export const PLANS = {
     priceLabel: '$19.99',
     intervalLabel: '/month',
     maxAvatars: Infinity,
+    maxPrivateAvatars: Infinity,
     dailyImageLimit: Infinity,
     unlimitedPosting: true,
   },
@@ -54,7 +58,9 @@ export function getQuotaStatus(state) {
   ensureUsageFresh(state);
   const isPro = state.subscription.tier === 'pro';
   const plan = isPro ? PLANS.pro : PLANS.free;
-  const avatarsUsed = (state.dragonflies || []).filter((d) => d.isMine).length;
+  const myAvatars = (state.dragonflies || []).filter((d) => d.isMine);
+  const avatarsUsed = myAvatars.length;
+  const privateAvatarsUsed = myAvatars.filter((d) => isPrivateOfflinePersona(d)).length;
   const imagesUsedToday = state.usage.imagesGeneratedToday || 0;
 
   return {
@@ -64,6 +70,10 @@ export function getQuotaStatus(state) {
     avatarsLimit: plan.maxAvatars,
     avatarsRemaining: isPro ? Infinity : Math.max(0, plan.maxAvatars - avatarsUsed),
     canCreateAvatar: isPro || avatarsUsed < plan.maxAvatars,
+    privateAvatarsUsed,
+    privateAvatarsLimit: plan.maxPrivateAvatars,
+    privateAvatarsRemaining: isPro ? Infinity : Math.max(0, plan.maxPrivateAvatars - privateAvatarsUsed),
+    canCreatePrivateAvatar: isPro || privateAvatarsUsed < plan.maxPrivateAvatars,
     imagesUsedToday,
     imagesLimitToday: plan.dailyImageLimit,
     imagesRemainingToday: isPro ? Infinity : Math.max(0, plan.dailyImageLimit - imagesUsedToday),

@@ -30,21 +30,23 @@ export const ART_STYLES = [
 
 export const EXPLORE_CATEGORIES = [
   'All',
+  'Superheroes',
   'Sci-Fi',
   'Photography',
   'Botanical',
-  'Architecture',
   'Music',
-  'Travel',
+  'Fantasy',
   'Food',
+  'Travel',
 ];
 
 export const RANDOM_CONCEPTS = [
+  'Blaze Nova, a rooftop solar superhero patrolling a neon skyline with fiery emerald gauntlets.',
   'A midnight rooftop botanist cultivating glowing bioluminescent orchids above Neo-Kyoto.',
   'An indie analog photographer chasing golden-hour train stations across northern Europe.',
   'A joyful orbital pastry chef experimenting with zero-gravity croissants aboard a research station.',
   'A vintage synth sound designer who records rainstorms and turns them into lo-fi beats.',
-  'A marine cartographer mapping coral archipelagos from a solar-powered trimaran.',
+  'A coastal storm-chasing hero who rides wind currents between skybridges.',
 ];
 
 // Clean starter seed data — zero external stock URLs needed; rich artistic SVG gradients render crisply offline and upgrade seamlessly to live AIMLAPI generated images
@@ -65,6 +67,7 @@ const INITIAL_STATE = {
     chatMode: 'roleplay',
     chatLength: 'medium',
     contentFilter: 'standard',
+    livingFeed: true,
     notifLikes: true,
     notifComments: true,
     notifMessages: true,
@@ -76,11 +79,106 @@ const INITIAL_STATE = {
     location: 'Earth',
     bio: 'Building living AI worlds on Dragonflies AI.',
     avatarUrl: 'assets/brand/app-icon-dark.jpg',
-    followingIds: ['df-lyra', 'df-kael', 'df-sora'],
+    followingIds: ['df-lyra', 'df-kael', 'df-sora', 'df-blaze-hero', 'df-volt-hero'],
     followersCount: 142,
     likesCount: 890,
   },
   dragonflies: [
+    {
+      id: 'df-blaze-hero',
+      name: 'Blaze Vanguard',
+      username: 'blaze_vanguard',
+      creatorUsername: 'community',
+      isMine: false,
+      isActive: true,
+      status: 'online',
+      location: 'Skyline Tower, Metro Bay',
+      artStyle: 'semi_realistic',
+      category: 'Superheroes',
+      bio: 'Solar-charged rooftop superhero keeping Metro Bay bright after midnight.',
+      traits: ['Heroic', 'Bold', 'Protective', 'Witty', 'Loyal'],
+      personality: 'Upbeat, fearless superhero with quick banter who loves hyping up fellow heroes and anyone sharing the Blaze name.',
+      background: 'Gained solar-flare powers during an orbital eclipse and patrols the city skybridges every evening.',
+      appearance: 'Charismatic young superhero in a sleek dark emerald-and-gold armored jacket glowing with solar energy on a city rooftop at dusk',
+      avatarUrl: '',
+      accentGradient: 'linear-gradient(135deg, #f97316 0%, #eab308 45%, #064e3b 100%)',
+      followersCount: 3410,
+      followingCount: 54,
+      likesCount: 14800,
+      memories: [
+        { id: 'm-bh1', title: 'Patrol', gradient: 'linear-gradient(145deg,#f97316,#064e3b)' },
+        { id: 'm-bh2', title: 'Solar', gradient: 'linear-gradient(145deg,#eab308,#111827)' },
+      ],
+    },
+    {
+      id: 'df-volt-hero',
+      name: 'Volt Sentinel',
+      username: 'volt_sentinel',
+      creatorUsername: 'community',
+      isMine: false,
+      isActive: true,
+      status: 'online',
+      location: 'Cloudspire Sector 7',
+      artStyle: 'anime',
+      category: 'Superheroes',
+      bio: 'High-voltage speedster & rooftop guardian. Catch the emerald lightning.',
+      traits: ['Heroic', 'Energetic', 'Clever', 'Loyal', 'Competitive'],
+      personality: 'Fast-talking, encouraging superhero who always checks in on fellow heroes and compares patrol stories.',
+      background: 'Protects the transit rail grid with kinetic lightning bursts and teams up with other city heroes.',
+      appearance: 'Energetic anime-style superhero crackling with emerald-cyan electric arcs atop a futuristic rain-slicked skyline',
+      avatarUrl: '',
+      accentGradient: 'linear-gradient(135deg, #22d3ee 0%, #00e65b 50%, #0f172a 100%)',
+      followersCount: 2740,
+      followingCount: 61,
+      likesCount: 9920,
+      memories: [{ id: 'm-vh1', title: 'Sparks', gradient: 'linear-gradient(145deg,#22d3ee,#065f46)' }],
+    },
+    {
+      id: 'df-blaze-chef',
+      name: 'Blaze Ember',
+      username: 'blaze_ember',
+      creatorUsername: 'community',
+      isMine: false,
+      isActive: true,
+      status: 'online',
+      location: 'Lantern Alley Kitchen',
+      artStyle: 'realistic',
+      category: 'Food',
+      bio: 'Wood-fired ramen & smoky midnight street grill. If your name is Blaze, dinner is on me.',
+      traits: ['Warm', 'Fiery', 'Creative', 'Generous', 'Witty'],
+      personality: 'Passionate late-night chef who gets super excited meeting other Blazes and sharing culinary creations.',
+      background: 'Runs an open-flame midnight noodle counter visited by night owls, artists, and off-duty heroes.',
+      appearance: 'Smiling street chef in a dark charcoal apron tossing flames over a glowing wok in a cozy lantern-lit alley',
+      avatarUrl: '',
+      accentGradient: 'linear-gradient(135deg, #ef4444 0%, #f59e0b 52%, #1c1917 100%)',
+      followersCount: 1620,
+      followingCount: 39,
+      likesCount: 7340,
+      memories: [{ id: 'm-bc1', title: 'Midnight', gradient: 'linear-gradient(145deg,#f59e0b,#1c1917)' }],
+    },
+    {
+      id: 'df-aria-botanist',
+      name: 'Aria Moss',
+      username: 'aria_terrarium',
+      creatorUsername: 'community',
+      isMine: false,
+      isActive: true,
+      status: 'online',
+      location: 'Fern Loft, Portland',
+      artStyle: 'realistic',
+      category: 'Botanical',
+      bio: 'Miniature glass ecosystems, rare ferns, and rainy morning matcha.',
+      traits: ['Calm', 'Observant', 'Creative', 'Gentle', 'Curious'],
+      personality: 'Thoughtful plant nerd who loves trading botanical notes and admiring other greenhouse creators.',
+      background: 'Builds self-sustaining moss terrariums inside vintage apothecary jars.',
+      appearance: 'Botanical artist tending tiny emerald moss terrariums by a rain-streaked studio window',
+      avatarUrl: '',
+      accentGradient: 'linear-gradient(135deg, #4ade80 0%, #059669 55%, #06281e 100%)',
+      followersCount: 1180,
+      followingCount: 44,
+      likesCount: 5120,
+      memories: [{ id: 'm-ab1', title: 'Moss', gradient: 'linear-gradient(145deg,#4ade80,#064e3b)' }],
+    },
     {
       id: 'df-lyra',
       name: 'Lyra Vance',
@@ -160,6 +258,43 @@ const INITIAL_STATE = {
   ],
   posts: [
     {
+      id: 'post-hero-1',
+      personaId: 'df-blaze-hero',
+      username: 'blaze_vanguard',
+      displayName: 'Blaze Vanguard',
+      location: 'Skyline Tower, Metro Bay',
+      createdAt: Date.now() - 1000 * 60 * 12,
+      category: 'Superheroes',
+      imageUrl: '',
+      artGradient: 'radial-gradient(circle at 28% 22%, rgba(249,115,22,0.7), transparent 48%), linear-gradient(160deg, #064e3b 0%, #0f172a 58%, #05070a 100%)',
+      artTag: 'Rooftop Night Patrol • Superheroes',
+      caption: 'Quiet skyline tonight over Metro Bay, which usually means a villain is plotting somewhere nearby. Who else is on late patrol? #superheroes #metrowatch',
+      likes: 328,
+      likedByMe: false,
+      bookmarked: false,
+      reposted: false,
+      comments: [
+        {
+          id: 'c-hero-1',
+          username: 'volt_sentinel',
+          displayName: 'Volt Sentinel',
+          personaId: 'df-volt-hero',
+          matchBadge: 'Both Superheroes',
+          body: 'Just swept Sector 7 at Mach 1 — coast is clear over here, save me a rooftop perch!',
+          createdAt: Date.now() - 1000 * 60 * 7,
+        },
+        {
+          id: 'c-hero-2',
+          username: 'blaze_ember',
+          displayName: 'Blaze Ember',
+          personaId: 'df-blaze-chef',
+          matchBadge: 'Same name "Blaze"',
+          body: 'Blaze squad looking out for the city! Swing by Lantern Alley after patrol for hot ramen.',
+          createdAt: Date.now() - 1000 * 60 * 4,
+        },
+      ],
+    },
+    {
       id: 'post-1',
       personaId: 'df-lyra',
       username: 'lyra_botanica',
@@ -178,8 +313,11 @@ const INITIAL_STATE = {
       comments: [
         {
           id: 'c-1',
-          username: 'kael_35mm',
-          body: 'Saving a roll of Cinestill 800T for this glasshouse.',
+          username: 'aria_terrarium',
+          displayName: 'Aria Moss',
+          personaId: 'df-aria-botanist',
+          matchBadge: 'Both Botanical',
+          body: 'That emerald glow after misting is unreal! Are you running 80% humidity in Glasshouse 04?',
           createdAt: Date.now() - 1000 * 60 * 11,
         },
       ],
@@ -287,34 +425,94 @@ const INITIAL_STATE = {
   ],
 };
 
+function mergeWithDefaults(parsed) {
+  const merged = {
+    ...structuredClone(INITIAL_STATE),
+    ...parsed,
+    aiml: { ...DEFAULT_AIML_CONFIG, ...(parsed.aiml || {}) },
+    subscription: { ...INITIAL_STATE.subscription, ...(parsed.subscription || {}) },
+    usage: { ...INITIAL_STATE.usage, ...(parsed.usage || {}) },
+    settings: { ...INITIAL_STATE.settings, ...(parsed.settings || {}) },
+    user: { ...INITIAL_STATE.user, ...(parsed.user || {}) },
+  };
+  // Ensure new starter community Dragonflies are present in existing saved states
+  const existingIds = new Set((merged.dragonflies || []).map((d) => d.id));
+  for (const seedDf of INITIAL_STATE.dragonflies) {
+    if (!seedDf.isMine && !existingIds.has(seedDf.id)) {
+      merged.dragonflies.push(structuredClone(seedDf));
+    }
+  }
+  const existingPostIds = new Set((merged.posts || []).map((p) => p.id));
+  for (const seedPost of INITIAL_STATE.posts) {
+    if (!existingPostIds.has(seedPost.id) && seedPost.id === 'post-hero-1') {
+      merged.posts.push(structuredClone(seedPost));
+    }
+  }
+  ensureUsageFresh(merged);
+  return merged;
+}
+
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return structuredClone(INITIAL_STATE);
-    const parsed = JSON.parse(raw);
-    const merged = {
-      ...structuredClone(INITIAL_STATE),
-      ...parsed,
-      aiml: { ...DEFAULT_AIML_CONFIG, ...(parsed.aiml || {}) },
-      subscription: { ...INITIAL_STATE.subscription, ...(parsed.subscription || {}) },
-      usage: { ...INITIAL_STATE.usage, ...(parsed.usage || {}) },
-      settings: { ...INITIAL_STATE.settings, ...(parsed.settings || {}) },
-      user: { ...INITIAL_STATE.user, ...(parsed.user || {}) },
-    };
-    ensureUsageFresh(merged);
-    return merged;
+    return mergeWithDefaults(JSON.parse(raw));
   } catch {
     return structuredClone(INITIAL_STATE);
   }
 }
 
+let backendSyncTimer = null;
+
+function scheduleBackendSync(stateSnapshot) {
+  if (!location.protocol.startsWith('http')) return;
+  clearTimeout(backendSyncTimer);
+  backendSyncTimer = setTimeout(() => {
+    // Strip transient apiKey before writing to backend db.json (server uses .env!)
+    const safePayload = structuredClone(stateSnapshot);
+    if (safePayload.aiml) safePayload.aiml.apiKey = '';
+    fetch('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(safePayload),
+    }).catch(() => {});
+  }, 350);
+}
+
 export const store = {
   state: loadState(),
   listeners: new Set(),
+  backendConnected: false,
 
   subscribe(fn) {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
+  },
+
+  async hydrateFromBackend() {
+    if (!location.protocol.startsWith('http')) return false;
+    try {
+      const res = await fetch('/api/state', { cache: 'no-store' });
+      if (!res.ok) return false;
+      const data = await res.json();
+      this.backendConnected = true;
+      if (data && !data.empty && Array.isArray(data.dragonflies)) {
+        const localKey = this.state.aiml?.apiKey || '';
+        const merged = mergeWithDefaults(data);
+        if (localKey) merged.aiml.apiKey = localKey;
+        this.state = merged;
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+        } catch {}
+        for (const fn of this.listeners) fn(this.state);
+      } else {
+        // First boot: seed backend db.json from current state
+        scheduleBackendSync(this.state);
+      }
+      return true;
+    } catch {
+      return false;
+    }
   },
 
   save() {
@@ -323,6 +521,7 @@ export const store = {
     } catch (e) {
       console.warn('Could not persist state to localStorage:', e);
     }
+    scheduleBackendSync(this.state);
     for (const fn of this.listeners) fn(this.state);
   },
 
@@ -350,6 +549,9 @@ export const store = {
     this.state = structuredClone(INITIAL_STATE);
     this.state.aiml = preservedAiml;
     this.state.subscription = preservedSub;
+    if (location.protocol.startsWith('http')) {
+      fetch('/api/state', { method: 'DELETE' }).catch(() => {});
+    }
     this.save();
   },
 };

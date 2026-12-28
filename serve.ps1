@@ -6,6 +6,11 @@ param(
 
 $ProgressPreference = 'SilentlyContinue'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$DataDir = Join-Path $Root 'data'
+$DbFile = Join-Path $DataDir 'db.json'
+if (-not (Test-Path -LiteralPath $DataDir)) {
+  New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+}
 
 # Load optional local .env secrets (never exposed to browser JS)
 $EnvConfig = @{
@@ -127,14 +132,43 @@ try {
       # Local status endpoint (reports whether .env key is loaded without exposing the secret)
       if ($PathOnly -eq '/local-status') {
         $StatusObj = @{
-          hasServerKey = [bool]($EnvConfig.AIMLAPI_API_KEY)
-          baseUrl      = $EnvConfig.AIMLAPI_BASE_URL
-          chatModel    = $EnvConfig.AIMLAPI_CHAT_MODEL
-          imageModel   = $EnvConfig.AIMLAPI_IMAGE_MODEL
+          hasServerKey   = [bool]($EnvConfig.AIMLAPI_API_KEY)
+          baseUrl        = $EnvConfig.AIMLAPI_BASE_URL
+          chatModel      = $EnvConfig.AIMLAPI_CHAT_MODEL
+          imageModel     = $EnvConfig.AIMLAPI_IMAGE_MODEL
+          backendStorage = $true
         } | ConvertTo-Json -Compress
         Send-HttpResponse $Stream 200 'OK' 'application/json; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes($StatusObj))
         $Client.Close()
         continue
+      }
+
+      # Persistent Backend State API (/api/state) backed by data/db.json
+      if ($PathOnly -eq '/api/state') {
+        if ($Method -eq 'GET') {
+          if (Test-Path -LiteralPath $DbFile -PathType Leaf) {
+            $DbBytes = [System.IO.File]::ReadAllBytes($DbFile)
+            Send-HttpResponse $Stream 200 'OK' 'application/json; charset=utf-8' $DbBytes
+          } else {
+            Send-HttpResponse $Stream 200 'OK' 'application/json; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('{"empty":true}'))
+          }
+          $Client.Close()
+          continue
+        } elseif ($Method -eq 'PUT' -or $Method -eq 'POST') {
+          if ($BodyBytes -and $BodyBytes.Length -gt 0) {
+            [System.IO.File]::WriteAllBytes($DbFile, $BodyBytes)
+          }
+          Send-HttpResponse $Stream 200 'OK' 'application/json; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('{"ok":true}'))
+          $Client.Close()
+          continue
+        } elseif ($Method -eq 'DELETE') {
+          if (Test-Path -LiteralPath $DbFile -PathType Leaf) {
+            Remove-Item -LiteralPath $DbFile -Force -ErrorAction SilentlyContinue
+          }
+          Send-HttpResponse $Stream 200 'OK' 'application/json; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('{"ok":true}'))
+          $Client.Close()
+          continue
+        }
       }
 
       # Reverse proxy /aimlapi/v1/* -> https://api.aimlapi.com/v1/*
@@ -154,6 +188,7 @@ try {
             Method          = $Method
             Headers         = $OutHeaders
             UseBasicParsing = $true
+            TimeoutSec      = 120
             ErrorAction     = 'Stop'
           }
           if ($BodyBytes -and $BodyBytes.Length -gt 0) {

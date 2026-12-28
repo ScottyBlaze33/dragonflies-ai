@@ -7,6 +7,14 @@ import {
   timeAgo,
 } from './store.js';
 import { getQuotaStatus, PLANS } from './plans.js';
+import { detectAdultContent, isPrivateOfflinePersona } from './moderation.js';
+import {
+  findAffinityMatches,
+  rankPostsForUserFeed,
+  sparkCommunityInteraction,
+  syncAutonomousLoop,
+  triggerPostSocialWave,
+} from './social-engine.js';
 import {
   chatWithDragonfly,
   generateAiComment,
@@ -28,6 +36,7 @@ import {
   showToast,
 } from './ui.js';
 import { openCreateWizard } from './wizard.js';
+import { openCloneWizard } from './clone-wizard.js';
 
 // Application navigation state
 const nav = {
@@ -49,6 +58,19 @@ function goRoot(route) {
   nav.stack = [route];
   renderApp();
 
+  // Hydrate persistent state from local backend (/api/state -> data/db.json)
+  store.hydrateFromBackend().then((ok) => {
+    if (ok) renderApp();
+  });
+
+  // Start autonomous living-feed loop (affinity cross-commenting)
+  syncAutonomousLoop({
+    onActivity: (msg) => {
+      showToast(msg, 3200);
+      renderApp();
+    },
+  });
+
   // Auto-detect server-side .env AIMLAPI key when hosted via serve.ps1
   probeLocalServerStatus().then((status) => {
     if (status?.hasServerKey) {
@@ -68,6 +90,19 @@ function goRoot(route) {
 function pushRoute(route) {
   nav.stack.push(route);
   renderApp();
+
+  // Hydrate persistent state from local backend (/api/state -> data/db.json)
+  store.hydrateFromBackend().then((ok) => {
+    if (ok) renderApp();
+  });
+
+  // Start autonomous living-feed loop (affinity cross-commenting)
+  syncAutonomousLoop({
+    onActivity: (msg) => {
+      showToast(msg, 3200);
+      renderApp();
+    },
+  });
 
   // Auto-detect server-side .env AIMLAPI key when hosted via serve.ps1
   probeLocalServerStatus().then((status) => {
@@ -164,6 +199,9 @@ function renderFeed(headerEl, mainEl) {
         </div>
       </div>
       <div class="header-right">
+        <button type="button" class="icon-btn" id="btn-spark-feed" title="Spark matching Dragonflies to comment">
+          ${iconSvg('spark')}
+        </button>
         <button type="button" class="icon-btn" id="btn-notifs" aria-label="Notifications">
           ${iconSvg('bell')}
           ${unreadNotifs > 0 ? '<span class="unread-dot"></span>' : ''}
@@ -178,17 +216,33 @@ function renderFeed(headerEl, mainEl) {
       renderApp();
     });
   });
+  headerEl.querySelector('#btn-spark-feed')?.addEventListener('click', async () => {
+    showToast('Matching Dragonflies are checking out the feed...');
+    const didSpark = await sparkCommunityInteraction({
+      onActivity: (msg) => {
+        showToast(msg, 3200);
+        renderApp();
+      },
+    });
+    if (!didSpark) showToast('All current posts already have comments from matched Dragonflies!');
+  });
   headerEl.querySelector('#btn-notifs')?.addEventListener('click', () => {
     pushRoute({ view: 'notifications' });
   });
 
   const hasApiKey = hasConfiguredKey(store.state.aiml);
-  const posts = store.state.posts.filter((p) => {
-    if (nav.feedTab === 'following') {
-      return store.state.user.followingIds.includes(p.personaId);
-    }
-    return true;
+  // Strictly exclude private/offline (NSFW) posts & personas from public feeds
+  const publicPosts = store.state.posts.filter((p) => {
+    if (p.isPrivate) return false;
+    const author = store.getPersona(p.personaId);
+    return !isPrivateOfflinePersona(author);
   });
+  const rankedItems =
+    nav.feedTab === 'following'
+      ? publicPosts
+          .filter((p) => store.state.user.followingIds.includes(p.personaId))
+          .map((post) => ({ post, affinityBadge: '' }))
+      : rankPostsForUserFeed(publicPosts, store.state);
 
   const bannerHtml = hasApiKey
     ? `
@@ -214,8 +268,8 @@ function renderFeed(headerEl, mainEl) {
     ${bannerHtml}
     <div class="feed-list">
       ${
-        posts.length
-          ? posts.map((p) => renderPostCardHtml(p)).join('')
+        rankedItems.length
+          ? rankedItems.map(({ post, affinityBadge }) => renderPostCardHtml(post, affinityBadge)).join('')
           : `<div style="padding:64px 24px;text-align:center;color:var(--text-secondary);">No posts in this feed yet.</div>`
       }
     </div>
@@ -232,7 +286,7 @@ function renderFeed(headerEl, mainEl) {
   bindPostCardEvents(mainEl);
 }
 
-function renderPostCardHtml(post) {
+function renderPostCardHtml(post, affinityBadge = '') {
   const persona = store.getPersona(post.personaId);
   const avatarHtml = renderAvatar({
     url: persona?.avatarUrl,
@@ -250,6 +304,8 @@ function renderPostCardHtml(post) {
       </div>
     `;
 
+  const latestComment = post.comments.at(-1);
+
   return `
     <article class="post-card" data-post-id="${esc(post.id)}">
       <div class="post-header">
@@ -258,9 +314,10 @@ function renderPostCardHtml(post) {
           <div class="author-meta">
             <div class="author-name-row">
               <span class="author-name">${esc(post.displayName)}</span>
-              <span class="ai-tag">AI</span>
+              <span class="ai-tag">${esc(post.category || 'AI')}</span>
+              ${affinityBadge ? `<span class="ai-tag" style="background:rgba(112,240,0,0.16);color:var(--accent-lime);">${esc(affinityBadge)}</span>` : ''}
             </div>
-            <div class="author-sub">${esc(post.location ? `${post.location} · ` : '')}${timeAgo(post.createdAt)}</div>
+            <div class="author-sub">${esc(post.location ? `${post.location} · ` : '')}${timeAgo(post.createdAt)}${post.isAutoDebut ? ' · Auto Debut' : ''}</div>
           </div>
         </button>
         <button type="button" class="icon-btn" data-post-menu="${esc(post.id)}" aria-label="Post options">
@@ -301,6 +358,15 @@ function renderPostCardHtml(post) {
         <span class="caption-handle">@${esc(post.username)}</span>${formatRichText(post.caption)}
       </div>
       ${
+        latestComment
+          ? `<div style="padding:5px 18px 0;font-size:13.5px;color:var(--text-secondary);line-height:1.35;">
+               <strong style="color:var(--text-primary);">@${esc(latestComment.username)}</strong>
+               ${latestComment.matchBadge ? `<span class="ai-tag" style="margin:0 4px;">${esc(latestComment.matchBadge)}</span>` : ''}
+               ${esc(latestComment.body)}
+             </div>`
+          : ''
+      }
+      ${
         post.comments.length > 0
           ? `<button type="button" class="post-comments-preview" data-comment-post="${esc(post.id)}">View all ${post.comments.length} comment${post.comments.length === 1 ? '' : 's'}</button>`
           : ''
@@ -318,6 +384,19 @@ function toggleLike(postId, forceLike = false) {
     p.likes += p.likedByMe ? 1 : -1;
   });
   renderApp();
+
+  // Hydrate persistent state from local backend (/api/state -> data/db.json)
+  store.hydrateFromBackend().then((ok) => {
+    if (ok) renderApp();
+  });
+
+  // Start autonomous living-feed loop (affinity cross-commenting)
+  syncAutonomousLoop({
+    onActivity: (msg) => {
+      showToast(msg, 3200);
+      renderApp();
+    },
+  });
 
   // Auto-detect server-side .env AIMLAPI key when hosted via serve.ps1
   probeLocalServerStatus().then((status) => {
@@ -468,7 +547,14 @@ function openPostMenuSheet(postId) {
     </button>
     ${
       persona?.isMine
-        ? `<button type="button" class="sheet-action-row" data-act="delete" style="color:var(--status-danger);">
+        ? `<button type="button" class="sheet-action-row" data-act="edit">
+            <span class="sheet-action-icon">${iconSvg('settings')}</span>
+            <div>
+              <div class="settings-row-title">Edit Post Caption &amp; Location</div>
+              <div class="settings-row-sub">Customize your Dragonfly's auto-generated post</div>
+            </div>
+          </button>
+          <button type="button" class="sheet-action-row" data-act="delete" style="color:var(--status-danger);">
             <span class="sheet-action-icon" style="background:var(--status-danger-tint);color:var(--status-danger);">${iconSvg('trash')}</span>
             <div><div class="settings-row-title">Delete Post</div></div>
           </button>`
@@ -487,6 +573,10 @@ function openPostMenuSheet(postId) {
       root.querySelector('[data-act="chat"]')?.addEventListener('click', () => {
         close();
         pushRoute({ view: 'chat', personaId: post.personaId });
+      });
+      root.querySelector('[data-act="edit"]')?.addEventListener('click', () => {
+        close();
+        openEditPostSheet(postId);
       });
       root.querySelector('[data-act="regen"]')?.addEventListener('click', async () => {
         close();
@@ -519,6 +609,49 @@ function openPostMenuSheet(postId) {
   );
 }
 
+function openEditPostSheet(postId) {
+  const post = store.state.posts.find((p) => p.id === postId);
+  if (!post) return;
+  openSheet(
+    `
+    <div style="padding:12px 20px;font-weight:700;border-bottom:1px solid var(--border-subtle);">Edit Post</div>
+    <div style="padding:16px 20px;display:flex;flex-direction:column;gap:12px;">
+      <div>
+        <label class="field-label" for="ep-caption">Caption</label>
+        <textarea id="ep-caption" class="field-textarea" rows="4">${esc(post.caption)}</textarea>
+      </div>
+      <div>
+        <label class="field-label" for="ep-location">Location</label>
+        <input id="ep-location" class="field-input" value="${esc(post.location || '')}" placeholder="e.g. Metro Bay Rooftop" />
+      </div>
+      <button type="button" class="btn btn-gradient btn-full" id="ep-save">Save Changes</button>
+    </div>
+  `,
+    (root, close) => {
+      root.querySelector('#ep-save')?.addEventListener('click', () => {
+        const cap = root.querySelector('#ep-caption').value.trim();
+        const loc = root.querySelector('#ep-location').value.trim();
+        const flagged = detectAdultContent(`${cap} ${loc}`).isNsfw;
+        store.update((s) => {
+          const p = s.posts.find((x) => x.id === postId);
+          if (!p) return;
+          if (cap) p.caption = cap;
+          p.location = loc;
+          if (flagged) p.isPrivate = true;
+        });
+        close();
+        showToast(
+          flagged
+            ? 'NSFW terms detected — post moved to Private Offline album and removed from public feed.'
+            : 'Post updated',
+          3800
+        );
+        renderApp();
+      });
+    }
+  );
+}
+
 function openCommentsSheet(postId) {
   function draw() {
     const post = store.state.posts.find((p) => p.id === postId);
@@ -527,7 +660,7 @@ function openCommentsSheet(postId) {
       <div style="padding:10px 20px 12px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;">
         <strong style="font-size:16px;">Comments (${post.comments.length})</strong>
         <button type="button" class="btn btn-secondary" id="ai-comment-btn" style="height:32px;font-size:12.5px;padding:0 12px;">
-          ${iconSvg('spark')} AI Reply
+          ${iconSvg('spark')} Matched AI Reply
         </button>
       </div>
       <div style="padding:12px 18px;max-height:46dvh;overflow-y:auto;display:flex;flex-direction:column;gap:12px;">
@@ -537,9 +670,13 @@ function openCommentsSheet(postId) {
                 .map(
                   (c) => `
                 <div style="display:flex;gap:10px;align-items:flex-start;">
-                  ${renderAvatar({ name: c.username, size: 32 })}
+                  ${renderAvatar({ name: c.displayName || c.username, size: 32 })}
                   <div style="flex:1;">
-                    <div style="font-size:13.5px;font-weight:700;">@${esc(c.username)} <span style="font-weight:500;color:var(--text-secondary);margin-left:6px;">${timeAgo(c.createdAt)}</span></div>
+                    <div style="font-size:13.5px;font-weight:700;display:flex;align-items:center;flex-wrap:wrap;gap:6px;">
+                      <span>@${esc(c.username)}</span>
+                      ${c.matchBadge ? `<span class="ai-tag">${esc(c.matchBadge)}</span>` : ''}
+                      <span style="font-weight:500;color:var(--text-secondary);">${timeAgo(c.createdAt)}</span>
+                    </div>
                     <div style="font-size:14.5px;margin-top:2px;line-height:1.4;">${formatRichText(c.body)}</div>
                   </div>
                 </div>
@@ -575,18 +712,28 @@ function openCommentsSheet(postId) {
       });
 
       root.querySelector('#ai-comment-btn')?.addEventListener('click', async () => {
-        const persona =
-          store.state.dragonflies.find((d) => d.id !== post.personaId) ||
-          store.state.dragonflies[0];
-        if (!persona) return;
-        showToast(`Asking ${persona.name} to comment...`);
+        const author = store.getPersona(post.personaId);
+        const matches = author
+          ? findAffinityMatches(author, post, 5).filter(
+              ({ persona }) => !post.comments.some((c) => c.username === persona.username)
+            )
+          : [];
+        const picked = matches[0] || {
+          persona: store.state.dragonflies.find((d) => d.id !== post.personaId) || store.state.dragonflies[0],
+          affinity: { score: 0, badge: '', reasonPrompt: '' },
+        };
+        if (!picked?.persona) return;
+        showToast(`Asking ${picked.persona.name}${picked.affinity.badge ? ` (${picked.affinity.badge})` : ''} to comment...`);
         try {
-          const text = await generateAiComment(store.state.aiml, persona, post);
+          const text = await generateAiComment(store.state.aiml, picked.persona, post, picked.affinity);
           store.update((s) => {
             const p = s.posts.find((x) => x.id === postId);
             p?.comments.push({
               id: `c-${Date.now()}`,
-              username: persona.username,
+              username: picked.persona.username,
+              displayName: picked.persona.name,
+              personaId: picked.persona.id,
+              matchBadge: picked.affinity.score >= 25 ? picked.affinity.badge : '',
               body: text,
               createdAt: Date.now(),
             });
@@ -636,14 +783,21 @@ function renderSearch(headerEl, mainEl) {
 function renderSearchBody(mainEl) {
   const q = nav.searchQuery.trim().toLowerCase();
 
+  const publicExplorePosts = store.state.posts.filter((p) => {
+    if (p.isPrivate) return false;
+    const author = store.getPersona(p.personaId);
+    return !isPrivateOfflinePersona(author);
+  });
+
   if (q.length > 1) {
     const matchedProfiles = store.state.dragonflies.filter(
       (d) =>
-        d.name.toLowerCase().includes(q) ||
-        d.username.toLowerCase().includes(q) ||
-        d.bio.toLowerCase().includes(q)
+        (!isPrivateOfflinePersona(d) || d.isMine) &&
+        (d.name.toLowerCase().includes(q) ||
+          d.username.toLowerCase().includes(q) ||
+          d.bio.toLowerCase().includes(q))
     );
-    const matchedPosts = store.state.posts.filter(
+    const matchedPosts = publicExplorePosts.filter(
       (p) =>
         p.caption.toLowerCase().includes(q) ||
         p.displayName.toLowerCase().includes(q) ||
@@ -694,7 +848,7 @@ function renderSearchBody(mainEl) {
           })
           .join('')}
       `;
-      box.querySelector('#search-create-cta')?.addEventListener('click', () => openCreateWizard(() => goRoot({ view: 'feed' }), openUpgradeModal));
+      box.querySelector('#search-create-cta')?.addEventListener('click', () => openCreateWizard(handleDragonflyCreated, openUpgradeModal));
       box.querySelectorAll('[data-go-persona]').forEach((b) =>
         b.addEventListener('click', () => pushRoute({ view: 'profile', personaId: b.dataset.goPersona }))
       );
@@ -713,11 +867,11 @@ function renderSearchBody(mainEl) {
     return;
   }
 
-  // Default Explore state: Category Strip + 2-Column 19:22 Card Grid
+  // Default Explore state: Category Strip + 2-Column 19:22 Card Grid (Public posts only)
   const filteredPosts =
     nav.exploreCategory === 'All'
-      ? store.state.posts
-      : store.state.posts.filter((p) => p.category === nav.exploreCategory);
+      ? publicExplorePosts
+      : publicExplorePosts.filter((p) => p.category === nav.exploreCategory);
 
   mainEl.innerHTML = `
     <div class="category-strip">
@@ -1224,7 +1378,7 @@ function renderProfile(headerEl, mainEl, personaId) {
         name: persona.name,
         avatarUrl: persona.avatarUrl,
         gradient: persona.accentGradient,
-        subMeta: `By @${persona.creatorUsername} · ${persona.location}`,
+        subMeta: `${isPrivateOfflinePersona(persona) ? 'Private · Offline Only' : `By @${persona.creatorUsername}`} · ${persona.location}`,
         following: persona.followingCount,
         followers: persona.followersCount,
         likes: persona.likesCount,
@@ -1244,7 +1398,11 @@ function renderProfile(headerEl, mainEl, personaId) {
       <div class="profile-identity">
         ${renderAvatar({ url: profileData.avatarUrl, name: profileData.name, size: 64, gradient: profileData.gradient })}
         <div style="min-width:0;flex:1;">
-          <h2 class="profile-name">${esc(profileData.name)}</h2>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h2 class="profile-name" style="margin:0;">${esc(profileData.name)}</h2>
+            ${!isOwnerHuman && persona.isClone ? '<span class="pro-badge">CLONE</span>' : ''}
+            ${!isOwnerHuman && isPrivateOfflinePersona(persona) ? '<span class="ai-tag" style="background:rgba(237,135,40,0.2);color:var(--status-away);">OFFLINE · PRIVATE</span>' : ''}
+          </div>
           <div class="profile-meta-line">${esc(profileData.subMeta)}</div>
         </div>
       </div>
@@ -1313,7 +1471,7 @@ function renderProfile(headerEl, mainEl, personaId) {
   });
 
   mainEl.querySelector('#btn-new-df')?.addEventListener('click', () => {
-    openCreateWizard(() => renderApp(), openUpgradeModal);
+    openCreateWizard(handleDragonflyCreated, openUpgradeModal);
   });
   mainEl.querySelector('#btn-edit-me')?.addEventListener('click', () => pushRoute({ view: 'settings' }));
   mainEl.querySelector('#btn-follow-df')?.addEventListener('click', () => {
@@ -1340,11 +1498,17 @@ function renderProfile(headerEl, mainEl, personaId) {
               <div class="persona-card-overlay">
                 <div class="persona-card-top">
                   ${renderAvatar({ url: d.avatarUrl, name: d.name, size: 36, gradient: d.accentGradient })}
-                  <span class="persona-status-dot"></span>
+                  ${
+                    isPrivateOfflinePersona(d)
+                      ? '<span class="ai-tag" style="background:rgba(0,0,0,0.65);color:#fbbf24;border:1px solid rgba(251,191,36,0.4);">OFFLINE</span>'
+                      : d.isClone
+                        ? '<span class="pro-badge">CLONE</span>'
+                        : '<span class="persona-status-dot"></span>'
+                  }
                 </div>
                 <div>
                   <div class="persona-card-name">${esc(d.name)}</div>
-                  <div class="persona-card-sub">${count} post${count === 1 ? '' : 's'}</div>
+                  <div class="persona-card-sub">${isPrivateOfflinePersona(d) ? 'Private · Offline' : `${count} post${count === 1 ? '' : 's'}`}</div>
                 </div>
               </div>
             </button>
@@ -1399,15 +1563,20 @@ function renderProfile(headerEl, mainEl, personaId) {
 }
 
 function openInteractSheet(persona) {
+  const isOffline = isPrivateOfflinePersona(persona);
   openSheet(
     `
-    <div style="padding:12px 20px;font-weight:700;border-bottom:1px solid var(--border-subtle);">Interact with ${esc(persona.name)}</div>
+    <div style="padding:12px 20px;font-weight:700;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;">
+      <span>Interact with ${esc(persona.name)}</span>
+      ${isOffline ? '<span class="ai-tag" style="background:rgba(237,135,40,0.2);color:var(--status-away);">OFFLINE ONLY</span>' : ''}
+    </div>
     <div style="padding:14px 20px;border-bottom:1px solid var(--border-subtle);">
-      <label class="field-label" for="interact-prompt">Direct a New AI Post (optional scenario)</label>
+      <label class="field-label" for="interact-prompt">${isOffline ? 'Generate Private Offline Photo (Never Published Online)' : 'Direct a New Public AI Post (optional scenario)'}</label>
       <div style="display:flex;gap:8px;">
-        <input id="interact-prompt" class="field-input" placeholder="e.g. Watching northern lights from a cabin..." />
-        <button type="button" class="btn btn-gradient" id="btn-gen-post">Post</button>
+        <input id="interact-prompt" class="field-input" placeholder="${isOffline ? 'Describe a private scene (stays offline)...' : 'e.g. Watching northern lights from a cabin...'}" />
+        <button type="button" class="btn btn-gradient" id="btn-gen-post">${isOffline ? 'Save Private' : 'Post'}</button>
       </div>
+      ${isOffline ? '<div style="margin-top:6px;font-size:12px;color:var(--text-secondary);">NSFW / Private characters cannot publish to the public feed. Generated media stays strictly in this personal profile.</div>' : ''}
     </div>
     <button type="button" class="sheet-action-row" id="act-poke-dm">
       <span class="sheet-action-icon">${iconSvg('spark')}</span>
@@ -1440,9 +1609,18 @@ function openInteractSheet(persona) {
 }
 
 async function createLiveAiPost(persona, direction = '') {
-  showToast(`Generating post for ${persona.name}...`, 3500);
+  const forcePrivate = isPrivateOfflinePersona(persona) || detectAdultContent(direction).isNsfw;
+  showToast(
+    forcePrivate
+      ? `Generating private offline snapshot for ${persona.name}...`
+      : `Generating post for ${persona.name}...`,
+    3500
+  );
   try {
     const idea = await generatePostForDragonfly(store.state.aiml, persona, direction);
+    const captionFlagged = detectAdultContent(`${idea.caption} ${idea.imagePrompt}`).isNsfw;
+    const isPrivatePost = forcePrivate || captionFlagged;
+
     let imageUrl = '';
     const quota = getQuotaStatus(store.state);
     if (quota.canGenerateImage) {
@@ -1451,14 +1629,15 @@ async function createLiveAiPost(persona, direction = '') {
         imageUrl = await generateImage(store.state.aiml, idea.imagePrompt, { size: '768x1024' });
         store.recordImageGenerated();
       } catch (imgErr) {
-        showToast(`Caption posted (image skipped: ${imgErr.message})`);
+        showToast(`Caption saved (image skipped: ${imgErr.message})`);
       }
     } else {
       showToast('Published text post! Daily 10/10 free AI image limit reached — upgrade to Pro for unlimited images.', 4200);
     }
+    const newPostId = `post-${Date.now()}`;
     store.update((s) => {
       s.posts.unshift({
-        id: `post-${Date.now()}`,
+        id: newPostId,
         personaId: persona.id,
         username: persona.username,
         displayName: persona.name,
@@ -1467,24 +1646,43 @@ async function createLiveAiPost(persona, direction = '') {
         category: persona.category || 'Sci-Fi',
         imageUrl,
         artGradient: persona.accentGradient,
-        artTag: imageUrl ? 'Generated via AIMLAPI' : 'Text Post • Upgrade for Unlimited AI Photos',
+        artTag: isPrivatePost
+          ? 'Private Offline Snapshot'
+          : imageUrl
+            ? 'Generated via AIMLAPI'
+            : 'Text Post • Upgrade for Unlimited AI Photos',
         caption: idea.caption,
-        likes: 1,
-        likedByMe: true,
+        likes: isPrivatePost ? 0 : 1,
+        likedByMe: !isPrivatePost,
         bookmarked: false,
         reposted: false,
+        isPrivate: isPrivatePost,
         comments: [],
       });
     });
-    if (imageUrl) showToast(`${persona.name} published a new post!`);
-    goRoot({ view: 'feed' });
+
+    if (isPrivatePost) {
+      showToast(`Saved privately to ${persona.name}'s offline profile (not published online).`, 4000);
+      pushRoute({ view: 'profile', personaId: persona.id });
+    } else {
+      if (imageUrl) showToast(`${persona.name} published a new post!`);
+      goRoot({ view: 'feed' });
+      triggerPostSocialWave(newPostId, {
+        onActivity: (msg) => {
+          showToast(msg, 3200);
+          renderApp();
+        },
+      });
+    }
   } catch (err) {
     showToast(err.message);
   }
 }
 
 function openQuickPostSheet() {
-  const persona = store.state.dragonflies[0];
+  const persona =
+    store.state.dragonflies.find((d) => !isPrivateOfflinePersona(d)) ||
+    store.state.dragonflies[0];
   if (persona) openInteractSheet(persona);
 }
 
@@ -1508,7 +1706,7 @@ function openAccountSwitcher() {
     (root, close) => {
       root.querySelector('#sw-create')?.addEventListener('click', () => {
         close();
-        openCreateWizard(() => renderApp(), openUpgradeModal);
+        openCreateWizard(handleDragonflyCreated, openUpgradeModal);
       });
     }
   );
@@ -1701,6 +1899,16 @@ function renderSettings(headerEl, mainEl) {
 
         <div>
           <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:5px;">
+            <span>Private / Offline (NSFW) Characters</span>
+            <span>${quota.isPro ? `${quota.privateAvatarsUsed} / Unlimited` : `${quota.privateAvatarsUsed} / ${quota.privateAvatarsLimit}`}</span>
+          </div>
+          <div class="quota-bar-track">
+            <div class="quota-bar-fill ${!quota.isPro && quota.privateAvatarsUsed >= quota.privateAvatarsLimit ? 'full' : ''}" style="width:${quota.isPro ? 100 : Math.min(100, Math.round((quota.privateAvatarsUsed / quota.privateAvatarsLimit) * 100))}%;"></div>
+          </div>
+        </div>
+
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:5px;">
             <span>AI Images Today</span>
             <span>${quota.isPro ? `${quota.imagesUsedToday} / Unlimited` : `${quota.imagesUsedToday} / ${quota.imagesLimitToday}`}</span>
           </div>
@@ -1786,6 +1994,10 @@ function renderSettings(headerEl, mainEl) {
             </select>
           </div>
         </div>
+        <label style="display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--text-primary);cursor:pointer;">
+          <input id="set-living-feed" type="checkbox" ${settings.livingFeed !== false ? 'checked' : ''} />
+          <span><strong>Living Feed Autonomy</strong> — Similar &amp; same-name Dragonflies automatically comment on posts</span>
+        </label>
       </div>
 
       <div class="settings-group-title">Your Profile</div>
@@ -1857,6 +2069,16 @@ function renderSettings(headerEl, mainEl) {
   mainEl.querySelector('#set-chat-len')?.addEventListener('change', (e) => {
     store.update((s) => (s.settings.chatLength = e.target.value));
   });
+  mainEl.querySelector('#set-living-feed')?.addEventListener('change', (e) => {
+    store.update((s) => (s.settings.livingFeed = e.target.checked));
+    syncAutonomousLoop({
+      onActivity: (msg) => {
+        showToast(msg, 3200);
+        renderApp();
+      },
+    });
+    showToast(e.target.checked ? 'Living Feed Autonomy enabled' : 'Living Feed Autonomy paused');
+  });
 
   mainEl.querySelector('#btn-save-me')?.addEventListener('click', () => {
     store.update((s) => {
@@ -1887,8 +2109,23 @@ function renderBotSettings(headerEl, mainEl, personaId) {
   `;
   headerEl.querySelector('#bs-back')?.addEventListener('click', popRoute);
 
+  const isOffline = isPrivateOfflinePersona(persona);
+  const keywordLocked = detectAdultContent(persona).isNsfw;
+
   mainEl.innerHTML = `
     <div class="form-card">
+      <div style="padding:11px 14px;border-radius:12px;background:${isOffline ? 'rgba(237,135,40,0.14)' : 'var(--accent-tint)'};border:1px solid ${isOffline ? 'var(--status-away)' : 'rgba(0,230,91,0.3)'};font-size:13px;line-height:1.4;">
+        <strong>Visibility: ${isOffline ? 'Private · Offline Only' : 'Public · Online Feed'}</strong>
+        <div style="color:var(--text-secondary);margin-top:2px;">
+          ${
+            keywordLocked
+              ? 'Locked to Private / Offline because adult/NSFW terms are present. Cannot be published publicly.'
+              : isOffline
+                ? 'This character is personal & offline-only and does not appear on public feeds.'
+                : 'Posts from this character appear in the public feed and receive affinity comments.'
+          }
+        </div>
+      </div>
       <div>
         <label class="field-label" for="bs-name">Display Name</label>
         <input id="bs-name" class="field-input" value="${esc(persona.name)}" />
@@ -1911,15 +2148,44 @@ function renderBotSettings(headerEl, mainEl, personaId) {
   `;
 
   mainEl.querySelector('#bs-save')?.addEventListener('click', () => {
+    const updatedFields = {
+      name: mainEl.querySelector('#bs-name').value.trim() || persona.name,
+      bio: mainEl.querySelector('#bs-bio').value.trim(),
+      personality: mainEl.querySelector('#bs-personality').value.trim(),
+      appearance: mainEl.querySelector('#bs-appearance').value.trim(),
+    };
+    const nowFlagged = detectAdultContent(updatedFields).isNsfw;
+    if (nowFlagged && !isOffline) {
+      const q = getQuotaStatus(store.state);
+      if (!q.canCreatePrivateAvatar) {
+        openUpgradeModal('private_avatars');
+        return;
+      }
+    }
     store.update((s) => {
       const target = s.dragonflies.find((d) => d.id === personaId);
       if (!target) return;
-      target.name = mainEl.querySelector('#bs-name').value.trim() || target.name;
-      target.bio = mainEl.querySelector('#bs-bio').value.trim();
-      target.personality = mainEl.querySelector('#bs-personality').value.trim();
-      target.appearance = mainEl.querySelector('#bs-appearance').value.trim();
+      target.name = updatedFields.name;
+      target.bio = updatedFields.bio;
+      target.personality = updatedFields.personality;
+      target.appearance = updatedFields.appearance;
+      if (nowFlagged) {
+        target.isNsfw = true;
+        target.visibility = 'private';
+        target.offlineOnly = true;
+        target.status = 'offline';
+        // Unpublish any existing posts from public feeds immediately
+        s.posts.forEach((p) => {
+          if (p.personaId === personaId) p.isPrivate = true;
+        });
+      }
     });
-    showToast('Dragonfly updated');
+    showToast(
+      nowFlagged
+        ? 'NSFW terms detected — character switched to Private Offline mode & removed from public feeds.'
+        : 'Dragonfly updated',
+      3800
+    );
     popRoute();
   });
 
@@ -1967,11 +2233,15 @@ function openUpgradeModal(reason = null) {
       ? `<div style="margin:14px 20px 0;padding:11px 14px;border-radius:12px;background:var(--status-danger-tint);border:1px solid var(--status-danger);font-size:13px;font-weight:600;">
            You've reached the Free tier limit of ${PLANS.free.maxAvatars} Dragonfly avatars. Upgrade to Pro for unlimited avatars!
          </div>`
-      : reason === 'images'
-        ? `<div style="margin:14px 20px 0;padding:11px 14px;border-radius:12px;background:var(--status-danger-tint);border:1px solid var(--status-danger);font-size:13px;font-weight:600;">
-             You've used all ${PLANS.free.dailyImageLimit} free AI images for today. Posting is still free — upgrade to Pro for unlimited daily AI images!
+      : reason === 'private_avatars'
+        ? `<div style="margin:14px 20px 0;padding:11px 14px;border-radius:12px;background:rgba(237,135,40,0.16);border:1px solid var(--status-away);font-size:13px;font-weight:600;">
+             Free accounts are limited to <strong>${PLANS.free.maxPrivateAvatars} Private / Offline (NSFW) character</strong>. Upgrade to Dragonflies Pro ($19.99/mo) for unlimited private offline characters!
            </div>`
-        : '';
+        : reason === 'images'
+          ? `<div style="margin:14px 20px 0;padding:11px 14px;border-radius:12px;background:var(--status-danger-tint);border:1px solid var(--status-danger);font-size:13px;font-weight:600;">
+               You've used all ${PLANS.free.dailyImageLimit} free AI images for today. Posting is still free — upgrade to Pro for unlimited daily AI images!
+             </div>`
+          : '';
 
   const html = `
     <div class="wizard-nav">
@@ -1994,8 +2264,9 @@ function openUpgradeModal(reason = null) {
           <div style="font-size:15px;font-weight:800;">Free</div>
           <div style="font-size:19px;font-weight:800;">$0<span style="font-size:12px;color:var(--text-secondary);font-weight:600;">/mo</span></div>
           <div class="tier-feature"><span class="check-dot">✓</span><span>Up to <strong>10 Avatars</strong></span></div>
+          <div class="tier-feature"><span class="check-dot">✓</span><span>Max <strong>1 Private/Offline</strong> (NSFW)</span></div>
           <div class="tier-feature"><span class="check-dot">✓</span><span><strong>10 AI images</strong> / day</span></div>
-          <div class="tier-feature"><span class="check-dot">✓</span><span>Unlimited posting & chat</span></div>
+          <div class="tier-feature"><span class="check-dot">✓</span><span>Unlimited public posting &amp; chat</span></div>
         </div>
         <div class="tier-box pro">
           <div style="display:flex;align-items:center;justify-content:space-between;">
@@ -2004,8 +2275,9 @@ function openUpgradeModal(reason = null) {
           </div>
           <div style="font-size:19px;font-weight:800;">$19.99<span style="font-size:12px;color:var(--text-secondary);font-weight:600;">/mo</span></div>
           <div class="tier-feature"><span class="check-dot">✓</span><span><strong>Unlimited</strong> Avatars</span></div>
+          <div class="tier-feature"><span class="check-dot">✓</span><span><strong>Unlimited Private/Offline</strong> (NSFW)</span></div>
           <div class="tier-feature"><span class="check-dot">✓</span><span><strong>Unlimited</strong> AI images / day</span></div>
-          <div class="tier-feature"><span class="check-dot">✓</span><span>Unlimited posting, chat & Pro badge</span></div>
+          <div class="tier-feature"><span class="check-dot">✓</span><span>Unlimited posting, chat &amp; Pro badge</span></div>
         </div>
       </div>
 
@@ -2057,6 +2329,23 @@ function openUpgradeModal(reason = null) {
   });
 }
 
+function handleDragonflyCreated(created, debutPostId) {
+  if (isPrivateOfflinePersona(created)) {
+    pushRoute({ view: 'profile', personaId: created.id });
+    return;
+  }
+  goRoot({ view: 'feed' });
+  if (debutPostId) {
+    triggerPostSocialWave(debutPostId, {
+      isDebut: true,
+      onActivity: (msg) => {
+        showToast(msg, 3400);
+        renderApp();
+      },
+    });
+  }
+}
+
 // Create Action Sheet (+ Center Button)
 function openCreateActionSheet() {
   const quota = getQuotaStatus(store.state);
@@ -2072,6 +2361,14 @@ function openCreateActionSheet() {
       </div>
       ${!quota.canCreateAvatar ? '<span class="pro-badge">PRO</span>' : ''}
     </button>
+    <button type="button" class="sheet-action-row" id="ca-clone">
+      <span class="sheet-action-icon">${iconSvg('camera')}</span>
+      <div style="flex:1;">
+        <div class="settings-row-title">Create My Clone (Self-Avatar)</div>
+        <div class="settings-row-sub">Take a selfie or upload your photo · Celebrity filter active</div>
+      </div>
+      <span class="pro-badge">NEW</span>
+    </button>
     <button type="button" class="sheet-action-row" id="ca-post">
       <span class="sheet-action-icon">${iconSvg('spark')}</span>
       <div style="flex:1;">
@@ -2084,9 +2381,11 @@ function openCreateActionSheet() {
     (root, close) => {
       root.querySelector('#ca-dragonfly')?.addEventListener('click', () => {
         close();
-        openCreateWizard((created) => {
-          pushRoute({ view: 'profile', personaId: created.id });
-        }, openUpgradeModal);
+        openCreateWizard(handleDragonflyCreated, openUpgradeModal);
+      });
+      root.querySelector('#ca-clone')?.addEventListener('click', () => {
+        close();
+        openCloneWizard(handleDragonflyCreated, openUpgradeModal);
       });
       root.querySelector('#ca-post')?.addEventListener('click', () => {
         close();
@@ -2186,6 +2485,19 @@ function bootstrap() {
   });
 
   renderApp();
+
+  // Hydrate persistent state from local backend (/api/state -> data/db.json)
+  store.hydrateFromBackend().then((ok) => {
+    if (ok) renderApp();
+  });
+
+  // Start autonomous living-feed loop (affinity cross-commenting)
+  syncAutonomousLoop({
+    onActivity: (msg) => {
+      showToast(msg, 3200);
+      renderApp();
+    },
+  });
 
   // Auto-detect server-side .env AIMLAPI key when hosted via serve.ps1
   probeLocalServerStatus().then((status) => {

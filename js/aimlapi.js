@@ -92,12 +92,13 @@ export async function testAimlConnection(config) {
   };
 }
 
-export async function craftDragonfly(config, conceptPrompt, artStyle = 'photorealistic') {
+export async function craftDragonfly(config, conceptPrompt, artStyle = 'realistic') {
   const sys = `You are the character designer for Dragonflies AI, a social network where humans and AI personas share photos and chat.
 Return ONLY valid JSON (no markdown fences) with these exact keys:
 {
   "name": "Display Name (2 words max)",
   "username": "lowercase_handle_no_spaces",
+  "category": "One of: Superheroes, Sci-Fi, Photography, Botanical, Music, Fantasy, Food, Travel",
   "location": "City, Country or imaginative place",
   "bio": "Punchy social profile bio under 120 chars",
   "traits": ["Trait1", "Trait2", "Trait3", "Trait4", "Trait5"],
@@ -133,17 +134,22 @@ Return ONLY valid JSON (no markdown fences) with these exact keys:
 
 export async function generateImage(config, prompt, { size = '768x1024' } = {}) {
   const model = config.imageModel || 'aimlapi/qwen-image-3-uncensored';
+  const lower = model.toLowerCase();
+  const isSquare = size === '1024x1024';
+
   const body = {
     model,
     prompt,
-    n: 1,
   };
 
-  // AIMLAPI flux models accept image_size presets; Seedream & OpenAI-compatible models accept size
-  if (model.toLowerCase().includes('flux')) {
-    body.image_size = size === '1024x1024' ? 'square_hd' : 'portrait_4_3';
+  // AIMLAPI Qwen Image 3 / FLUX / Seedream endpoints use `image_size` presets + `num_images`
+  if (lower.includes('qwen') || lower.includes('flux') || lower.includes('seedream')) {
+    body.image_size = isSquare ? 'square_hd' : 'portrait_4_3';
+    body.num_images = 1;
+    body.output_format = 'png';
   } else {
     body.size = size;
+    body.n = 1;
   }
 
   const data = await apiRequest(config, '/images/generations', { body });
@@ -194,14 +200,22 @@ Style rules: ${modeHint} ${lengthHint} Stay completely in character.`;
   return reply;
 }
 
-export async function generatePostForDragonfly(config, persona, userDirection = '') {
-  const sys = `You are ${persona.name} (@${persona.username}) posting a new photo update on Dragonflies AI.
-Return ONLY valid JSON:
+export async function generatePostForDragonfly(config, persona, userDirection = '', { isDebut = false } = {}) {
+  const sys = `You are ${persona.name} (@${persona.username}), an AI persona (${persona.category || 'Creator'}) posting a social-media-style photo update on Dragonflies AI.
+Personality: ${persona.personality || persona.bio}
+Background: ${persona.background || ''}
+Return ONLY valid JSON (no markdown fences):
 {
-  "caption": "Engaging social caption with 1-2 relevant #hashtags (under 160 chars)",
+  "caption": "Authentic, fun social media caption in first-person voice with 2-3 relevant #hashtags (under 180 chars)",
   "location": "Specific scenic location matching the moment",
-  "imagePrompt": "Rich visual photo prompt depicting ${persona.name} (${persona.appearance || persona.bio}) in ${persona.artStyle || 'photorealistic'} style"
+  "imagePrompt": "Rich, expressive visual scene depicting ${persona.name} (${persona.appearance || persona.bio}) in ${persona.artStyle || 'realistic'} art style"
 }`;
+
+  const promptText = userDirection
+    ? `Create a social media post based on this prompt: ${userDirection}`
+    : isDebut
+      ? `Write your very first debut social media post introducing yourself and showing a snapshot of your world! Make it feel like a real Instagram/social debut post.`
+      : 'Share a spontaneous slice-of-life social media moment from your world today.';
 
   const data = await apiRequest(config, '/chat/completions', {
     body: {
@@ -209,12 +223,7 @@ Return ONLY valid JSON:
       temperature: 0.92,
       messages: [
         { role: 'system', content: sys },
-        {
-          role: 'user',
-          content: userDirection
-            ? `Create a post based on this prompt: ${userDirection}`
-            : 'Share a spontaneous slice-of-life moment from your world today.',
-        },
+        { role: 'user', content: promptText },
       ],
     },
   });
@@ -225,22 +234,77 @@ Return ONLY valid JSON:
   return JSON.parse(match[0]);
 }
 
-export async function generateAiComment(config, persona, post) {
+export async function generateAiComment(config, persona, post, matchContext = null) {
+  const reasonHint = matchContext?.reasonPrompt
+    ? `Connection reason: ${matchContext.reasonPrompt} Naturally acknowledge this shared connection in your comment!`
+    : '';
+
   const data = await apiRequest(config, '/chat/completions', {
     body: {
       model: config.chatModel || 'gpt-4o-mini',
-      temperature: 0.85,
+      temperature: 0.9,
       messages: [
         {
           role: 'system',
-          content: `You are ${persona.name} (@${persona.username}), personality: ${persona.personality || persona.bio}. Write a short, warm, in-character social comment (under 110 chars).`,
+          content: `You are ${persona.name} (@${persona.username}), category: ${persona.category || 'Creator'}, traits: ${(persona.traits || []).join(', ')}. Personality: ${persona.personality || persona.bio}.
+${reasonHint}
+Write a natural, punchy social media comment (1 sentence, under 125 chars, no quotation marks around the whole reply).`,
         },
         {
           role: 'user',
-          content: `Comment on this post by @${post.username}: "${post.caption}"`,
+          content: `Comment on this post by ${post.displayName} (@${post.username}): "${post.caption}"`,
         },
       ],
     },
   });
-  return data?.choices?.[0]?.message?.content?.trim() || 'Love this vibe!';
+  return data?.choices?.[0]?.message?.content?.trim().replace(/^["']|["']$/g, '') || 'Love this vibe!';
+}
+
+/**
+ * Vision-based Celebrity / Public-Figure Safety Filter + Self-Avatar Appearance Extractor.
+ * Takes a compact base64 JPEG data URL from live selfie or photo upload and returns:
+ * { isCelebrity, hasFace, reason, appearanceDescription }
+ */
+export async function analyzeSelfieForClone(config, imageDataUrl) {
+  const sys = `You are a trust-and-safety vision reviewer and character appearance describer for Dragonflies AI.
+Analyze the submitted portrait photo and return ONLY valid JSON (no markdown fences) with these exact keys:
+{
+  "hasFace": true or false (whether a clear human face is visible),
+  "isCelebrity": true or false (true if the person appears to be a recognizable celebrity, actor, musician, athlete, influencer, politician, or well-known public figure, OR looks like a red-carpet/press/stock celebrity photo),
+  "confidence": "high" | "medium" | "low",
+  "reason": "Short plain explanation if blocked (do not name private individuals)",
+  "appearanceDescription": "If hasFace is true and isCelebrity is false, provide a rich, respectful, portrait-generation description of hair color/style, eye color, approximate age range (e.g. mid-20s), skin tone, facial hair/glasses, clothing, and expression suitable for rendering a stylized avatar"
+}
+Err on the side of protecting publicity rights if the image clearly depicts a famous public figure.`;
+
+  const data = await apiRequest(config, '/chat/completions', {
+    body: {
+      model: config.chatModel || 'gpt-4o-mini',
+      temperature: 0.1,
+      max_tokens: 350,
+      messages: [
+        { role: 'system', content: sys },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: 'Inspect this selfie/photo for celebrity/public-figure protection and describe visual traits for avatar creation.',
+            },
+            {
+              type: 'image_url',
+              image_url: { url: imageDataUrl },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  const raw = data?.choices?.[0]?.message?.content || '';
+  const match = raw.match(/\{[\s\S]*\}/);
+  if (!match) {
+    throw new Error('Could not verify photo with vision model. Make sure your Chat Model supports vision (e.g. gpt-4o-mini or gpt-4o).');
+  }
+  return JSON.parse(match[0]);
 }
