@@ -1,0 +1,18 @@
+{
+  "appId": "com.wonderfullyepicgames.dragonfliesai",
+  "appName": "Dragonflies AI",
+  "webDir": ".",
+  "server": {
+    "androidScheme": "https"
+  },
+  "ios": {
+    "allowsLinkPreview": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1800,
+      "launchAutoHide": true,
+      "backgroundColor": "#000000"
+    }
+  }
+}

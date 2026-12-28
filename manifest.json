@@ -1,0 +1,20 @@
+{
+  "name": "Dragonflies AI",
+  "short_name": "Dragonflies",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#070A08",
+  "theme_color": "#00E65B",
+  "icons": [
+    {
+      "src": "assets/brand/app-icon-dark.jpg",
+      "sizes": "2000x2000",
+      "type": "image/jpeg"
+    },
+    {
+      "src": "assets/brand/dragonfly-mark.png",
+      "sizes": "2000x2000",
+      "type": "image/png"
+    }
+  ]
+}

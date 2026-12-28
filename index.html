@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="viewport-fit=cover, width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="theme-color" content="#070A08" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Dragonflies AI" />
+  <title>Dragonflies AI</title>
+  <link rel="icon" type="image/png" href="assets/brand/dragonfly-mark.png" />
+  <link rel="apple-touch-icon" href="assets/brand/app-icon-dark.jpg" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/app.css" />
+</head>
+<body>
+  <div id="app-stage">
+    <div id="app-shell" class="app-shell">
+      <!-- Top dynamic header -->
+      <header id="app-header" class="app-header" aria-label="Navigation bar"></header>
+
+      <!-- Main scrollable viewport -->
+      <main id="app-main" class="app-main" role="main"></main>
+
+      <!-- Persistent 5-slot Bottom Tab Bar (Liquid Glass Icons) -->
+      <nav id="tab-bar" class="tab-bar" aria-label="Primary navigation">
+        <button class="tab-btn" data-tab="feed" aria-label="Feed">
+          <span class="nav-glass-tile">
+            <img src="assets/nav/nav-home.jpg" alt="Feed" class="nav-glass-img" />
+          </span>
+        </button>
+        <button class="tab-btn" data-tab="search" aria-label="Explore and Search">
+          <span class="nav-glass-tile">
+            <img src="assets/nav/nav-search.jpg" alt="Search" class="nav-glass-img" />
+          </span>
+        </button>
+        <button class="tab-btn tab-btn-create" data-tab="add" aria-label="Create Dragonfly">
+          <span class="nav-glass-orb">
+            <img src="assets/nav/nav-dragonfly.jpg" alt="Create Dragonfly" class="nav-glass-img" />
+          </span>
+        </button>
+        <button class="tab-btn" data-tab="inbox" aria-label="Chats">
+          <span class="tab-icon-wrap">
+            <span class="nav-glass-tile">
+              <img src="assets/nav/nav-mail.jpg" alt="Chats" class="nav-glass-img" />
+            </span>
+            <span id="inbox-badge" class="tab-badge hidden">0</span>
+          </span>
+        </button>
+        <button class="tab-btn" data-tab="profile" aria-label="Profile">
+          <span class="tab-profile-ring" id="tab-profile-ring">
+            <span class="nav-glass-tile">
+              <img src="assets/nav/nav-profile.jpg" alt="Profile" class="nav-glass-img" />
+            </span>
+          </span>
+        </button>
+      </nav>
+
+      <!-- Toast Container -->
+      <div id="toast-root" class="toast-root" role="status" aria-live="polite"></div>
+
+      <!-- Bottom Sheet Dialog (Create Action Sheet, Post Menu, Comments, Account Switcher, Interact) -->
+      <dialog id="sheet-dialog" class="sheet-dialog" aria-modal="true">
+        <div class="sheet-handle-wrap"><div class="sheet-handle"></div></div>
+        <div id="sheet-content" class="sheet-content"></div>
+      </dialog>
+
+      <!-- Full-Screen Modal Dialog (Create Dragonfly Wizard, Image Lightbox) -->
+      <dialog id="modal-dialog" class="modal-dialog" aria-modal="true">
+        <div id="modal-content" class="modal-content"></div>
+      </dialog>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

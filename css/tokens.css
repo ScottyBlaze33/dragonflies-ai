@@ -1,0 +1,105 @@
+/* ==========================================================================
+   Dragonflies AI — Semantic Design Tokens & Typography Scale
+   Derived directly from the Dragonflies AI bioluminescent emerald/lime/teal mark
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces — Warm Alabaster / Pearl Light Mode */
+  --surface-primary: #fbfbf8;
+  --surface-secondary: #f0f3ee;
+  --surface-elevated: #ffffff;
+  --surface-glass: rgba(251, 251, 248, 0.86);
+  --surface-card-tint: rgba(12, 18, 14, 0.04);
+
+  /* Typography */
+  --text-primary: #0c120e;
+  --text-secondary: rgba(12, 18, 14, 0.58);
+  --text-muted: rgba(12, 18, 14, 0.36);
+  --text-on-accent: #ffffff;
+
+  /* Borders & Dividers */
+  --border-subtle: rgba(12, 18, 14, 0.08);
+  --border-strong: rgba(12, 18, 14, 0.16);
+
+  /* Brand Accents — Accessible Emerald / Lime / Deep Teal */
+  --accent-primary: #00b853;
+  --accent-hover: #009c46;
+  --accent-lime: #6be800;
+  --accent-emerald: #00e65b;
+  --accent-teal: #007d63;
+  --accent-gradient: linear-gradient(135deg, #70f000 0%, #00e65b 52%, #007d63 100%);
+  --accent-gradient-soft: linear-gradient(135deg, rgba(112, 240, 0, 0.16) 0%, rgba(0, 230, 91, 0.14) 52%, rgba(0, 125, 99, 0.18) 100%);
+  --accent-tint: rgba(0, 184, 83, 0.12);
+  --accent-glow: 0 4px 20px rgba(0, 184, 83, 0.28);
+
+  /* Status */
+  --status-online: #1fd655;
+  --status-away: #ed8728;
+  --status-offline: #8c948f;
+  --status-danger: #e53e4f;
+  --status-danger-tint: rgba(229, 62, 79, 0.12);
+
+  /* Fonts */
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Layout Geometry (from Blueprint) */
+  --shell-max-w: 440px;
+  --header-h: 60px;
+  --tabbar-h: 64px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* Radii */
+  --r-sm: 8px;
+  --r-chip: 10px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 20px;
+  --r-card: 28px;
+  --r-pill: 9999px;
+
+  /* Motion */
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* Surfaces — Pure Obsidian Dark Mode (Hero Theme) */
+  --surface-primary: #070a08;
+  --surface-secondary: #121814;
+  --surface-elevated: #161e19;
+  --surface-glass: rgba(7, 10, 8, 0.84);
+  --surface-card-tint: rgba(255, 255, 255, 0.05);
+
+  /* Typography */
+  --text-primary: #f4f7f5;
+  --text-secondary: rgba(244, 247, 245, 0.58);
+  --text-muted: rgba(244, 247, 245, 0.34);
+  --text-on-accent: #041309;
+
+  /* Borders & Dividers */
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.15);
+
+  /* Brand Accents — Bioluminescent Emerald & Lime */
+  --accent-primary: #00e65b;
+  --accent-hover: #2bf577;
+  --accent-lime: #70f000;
+  --accent-emerald: #00f060;
+  --accent-teal: #008b68;
+  --accent-gradient: linear-gradient(135deg, #70f000 0%, #00e65b 50%, #008b68 100%);
+  --accent-gradient-soft: linear-gradient(135deg, rgba(112, 240, 0, 0.14) 0%, rgba(0, 230, 91, 0.12) 50%, rgba(0, 139, 104, 0.22) 100%);
+  --accent-tint: rgba(0, 230, 91, 0.15);
+  --accent-glow: 0 4px 24px rgba(0, 230, 91, 0.32);
+
+  /* Status */
+  --status-online: #3ee445;
+  --status-away: #ed8728;
+  --status-offline: #78807b;
+  --status-danger: #ff5656;
+  --status-danger-tint: rgba(255, 86, 86, 0.14);
+}

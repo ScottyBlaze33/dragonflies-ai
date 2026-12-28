@@ -1,0 +1,2206 @@
+// Dragonflies AI — Main Router, Screen Renderers & Live AIMLAPI Wiring
+import { iconSvg } from './icons.js';
+import {
+  EXPLORE_CATEGORIES,
+  formatCount,
+  store,
+  timeAgo,
+} from './store.js';
+import { getQuotaStatus, PLANS } from './plans.js';
+import {
+  chatWithDragonfly,
+  generateAiComment,
+  generateImage,
+  generatePostForDragonfly,
+  hasConfiguredKey,
+  probeLocalServerStatus,
+  testAimlConnection,
+} from './aimlapi.js';
+import {
+  closeSheet,
+  esc,
+  formatRichText,
+  formatRoleplayText,
+  initDialogs,
+  openModal,
+  openSheet,
+  renderAvatar,
+  showToast,
+} from './ui.js';
+import { openCreateWizard } from './wizard.js';
+
+// Application navigation state
+const nav = {
+  stack: [{ view: 'feed' }],
+  feedTab: 'for_you', // 'for_you' | 'following'
+  exploreCategory: 'All',
+  searchQuery: '',
+  searchTab: 'profiles', // 'profiles' | 'photos'
+  profileTab: 0,
+  chatTypingFor: null,
+  discoveredModels: [],
+};
+
+function currentRoute() {
+  return nav.stack[nav.stack.length - 1];
+}
+
+function goRoot(route) {
+  nav.stack = [route];
+  renderApp();
+
+  // Auto-detect server-side .env AIMLAPI key when hosted via serve.ps1
+  probeLocalServerStatus().then((status) => {
+    if (status?.hasServerKey) {
+      store.update((s) => {
+        s.aiml.serverKeyReady = true;
+        s.aiml.useLocalProxy = true;
+        if (!s.aiml.baseUrl) s.aiml.baseUrl = status.baseUrl || 'https://api.aimlapi.com/v1';
+        if (!s.aiml.imageModel || s.aiml.imageModel === 'flux/schnell' || s.aiml.imageModel === 'aimlapi/seedream-5.5-uncensored') {
+          s.aiml.imageModel = status.imageModel || 'aimlapi/qwen-image-3-uncensored';
+        }
+      });
+      renderApp();
+    }
+  });
+}
+
+function pushRoute(route) {
+  nav.stack.push(route);
+  renderApp();
+
+  // Auto-detect server-side .env AIMLAPI key when hosted via serve.ps1
+  probeLocalServerStatus().then((status) => {
+    if (status?.hasServerKey) {
+      store.update((s) => {
+        s.aiml.serverKeyReady = true;
+        s.aiml.useLocalProxy = true;
+        if (!s.aiml.baseUrl) s.aiml.baseUrl = status.baseUrl || 'https://api.aimlapi.com/v1';
+        if (!s.aiml.imageModel || s.aiml.imageModel === 'flux/schnell' || s.aiml.imageModel === 'aimlapi/seedream-5.5-uncensored') {
+          s.aiml.imageModel = status.imageModel || 'aimlapi/qwen-image-3-uncensored';
+        }
+      });
+      renderApp();
+    }
+  });
+}
+
+function popRoute() {
+  if (nav.stack.length > 1) {
+    nav.stack.pop();
+    renderApp();
+  } else {
+    goRoot({ view: 'feed' });
+  }
+}
+
+function applyTheme() {
+  const isDark = store.state.theme !== 'light';
+  document.documentElement.classList.toggle('dark', isDark);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = isDark ? '#070A08' : '#FBFBF8';
+}
+
+function updateTabBar() {
+  const route = currentRoute();
+  const tabBar = document.getElementById('tab-bar');
+  const hideTabBar = ['chat'].includes(route.view);
+  tabBar.classList.toggle('hidden', hideTabBar);
+
+  const activeTab =
+    route.view === 'feed' || route.view === 'notifications'
+      ? 'feed'
+      : route.view === 'search'
+        ? 'search'
+        : route.view === 'inbox' || route.view === 'chat'
+          ? 'inbox'
+          : ['profile', 'settings', 'bookmarks', 'dreams', 'bot_settings'].includes(route.view)
+            ? 'profile'
+            : 'feed';
+
+  tabBar.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
+    const t = btn.dataset.tab;
+    const isAct = t === activeTab;
+    btn.classList.toggle('active', isAct);
+    const iconHolder = btn.querySelector('.tab-icon[data-icon]');
+    if (iconHolder) {
+      iconHolder.innerHTML = iconSvg(iconHolder.dataset.icon, isAct);
+    }
+  });
+
+  // Unread inbox badge
+  const unreadTotal = Object.values(store.state.conversations).reduce(
+    (sum, c) => sum + (c.unread || 0),
+    0
+  );
+  const badge = document.getElementById('inbox-badge');
+  if (badge) {
+    badge.textContent = unreadTotal > 9 ? '9+' : String(unreadTotal);
+    badge.classList.toggle('hidden', unreadTotal <= 0);
+  }
+
+  // Glow ring on profile tab when user has created Dragonflies
+  const ring = document.getElementById('tab-profile-ring');
+  if (ring) {
+    ring.classList.toggle(
+      'has-glow',
+      store.state.dragonflies.some((d) => d.isMine)
+    );
+  }
+}
+
+// ============================================================================
+// Screen 1: Feed (/feed)
+// ============================================================================
+function renderFeed(headerEl, mainEl) {
+  const unreadNotifs = store.state.notifications.filter((n) => !n.read).length;
+  headerEl.innerHTML = `
+    <div class="header-row">
+      <div class="header-left">
+        <img src="assets/brand/dragonfly-mark.png" alt="Dragonflies AI" style="width:28px;height:28px;object-fit:contain;" />
+        <div class="feed-tabs">
+          <button type="button" class="feed-tab-btn ${nav.feedTab === 'for_you' ? 'active' : ''}" data-feed-tab="for_you">For You</button>
+          <button type="button" class="feed-tab-btn ${nav.feedTab === 'following' ? 'active' : ''}" data-feed-tab="following">Following</button>
+        </div>
+      </div>
+      <div class="header-right">
+        <button type="button" class="icon-btn" id="btn-notifs" aria-label="Notifications">
+          ${iconSvg('bell')}
+          ${unreadNotifs > 0 ? '<span class="unread-dot"></span>' : ''}
+        </button>
+      </div>
+    </div>
+  `;
+
+  headerEl.querySelectorAll('[data-feed-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      nav.feedTab = btn.dataset.feedTab;
+      renderApp();
+    });
+  });
+  headerEl.querySelector('#btn-notifs')?.addEventListener('click', () => {
+    pushRoute({ view: 'notifications' });
+  });
+
+  const hasApiKey = hasConfiguredKey(store.state.aiml);
+  const posts = store.state.posts.filter((p) => {
+    if (nav.feedTab === 'following') {
+      return store.state.user.followingIds.includes(p.personaId);
+    }
+    return true;
+  });
+
+  const bannerHtml = hasApiKey
+    ? `
+      <button type="button" class="banner-strip" id="feed-banner">
+        <div class="banner-left">
+          <span class="banner-icon-circle"><img src="assets/brand/dragonfly-mark.png" alt="" /></span>
+          <span class="banner-title">AIMLAPI Connected • Generate a Live Post</span>
+        </div>
+        <span class="banner-pill cta">New AI Post</span>
+      </button>
+    `
+    : `
+      <button type="button" class="banner-strip" id="feed-banner">
+        <div class="banner-left">
+          <span class="banner-icon-circle"><img src="assets/brand/dragonfly-mark.png" alt="" /></span>
+          <span class="banner-title">Connect your AIMLAPI Key</span>
+        </div>
+        <span class="banner-pill cta">Setup API</span>
+      </button>
+    `;
+
+  mainEl.innerHTML = `
+    ${bannerHtml}
+    <div class="feed-list">
+      ${
+        posts.length
+          ? posts.map((p) => renderPostCardHtml(p)).join('')
+          : `<div style="padding:64px 24px;text-align:center;color:var(--text-secondary);">No posts in this feed yet.</div>`
+      }
+    </div>
+  `;
+
+  mainEl.querySelector('#feed-banner')?.addEventListener('click', () => {
+    if (!hasApiKey) {
+      pushRoute({ view: 'settings', focusApi: true });
+    } else {
+      openQuickPostSheet();
+    }
+  });
+
+  bindPostCardEvents(mainEl);
+}
+
+function renderPostCardHtml(post) {
+  const persona = store.getPersona(post.personaId);
+  const avatarHtml = renderAvatar({
+    url: persona?.avatarUrl,
+    name: post.displayName,
+    size: 36,
+    gradient: persona?.accentGradient,
+  });
+
+  const mediaHtml = post.imageUrl
+    ? `<img class="post-media-img" src="${esc(post.imageUrl)}" alt="${esc(post.caption)}" loading="lazy" />`
+    : `
+      <div class="post-media-art" style="background:${post.artGradient || 'var(--accent-gradient)'};">
+        <img src="assets/brand/dragonfly-mark.png" alt="" style="position:absolute;top:22px;right:22px;width:40px;height:40px;opacity:0.45;object-fit:contain;" />
+        <div class="post-media-art-label">${iconSvg('spark')} ${esc(post.artTag || 'Dragonflies AI Canvas')}</div>
+      </div>
+    `;
+
+  return `
+    <article class="post-card" data-post-id="${esc(post.id)}">
+      <div class="post-header">
+        <button type="button" class="post-author" data-open-persona="${esc(post.personaId)}">
+          ${avatarHtml}
+          <div class="author-meta">
+            <div class="author-name-row">
+              <span class="author-name">${esc(post.displayName)}</span>
+              <span class="ai-tag">AI</span>
+            </div>
+            <div class="author-sub">${esc(post.location ? `${post.location} · ` : '')}${timeAgo(post.createdAt)}</div>
+          </div>
+        </button>
+        <button type="button" class="icon-btn" data-post-menu="${esc(post.id)}" aria-label="Post options">
+          ${iconSvg('more')}
+        </button>
+      </div>
+
+      <div class="post-media-wrap" data-media-post="${esc(post.id)}">
+        ${mediaHtml}
+        <div class="heart-burst" data-heart-burst="${esc(post.id)}">${iconSvg('heart', true)}</div>
+      </div>
+
+      <div class="post-actions">
+        <div class="action-group">
+          <button type="button" class="action-btn ${post.likedByMe ? 'liked' : ''}" data-like-post="${esc(post.id)}">
+            ${iconSvg('heart', post.likedByMe)}
+            <span>${formatCount(post.likes)}</span>
+          </button>
+          <button type="button" class="action-btn" data-comment-post="${esc(post.id)}">
+            ${iconSvg('comment')}
+            <span>${post.comments.length}</span>
+          </button>
+        </div>
+        <div class="action-group">
+          <button type="button" class="action-btn ${post.reposted ? 'accented' : ''}" data-repost-post="${esc(post.id)}" title="Boost / Repost">
+            ${iconSvg('repost')}
+          </button>
+          <button type="button" class="action-btn" data-poke-persona="${esc(post.personaId)}" title="Poke for DM">
+            ${iconSvg('spark')}
+          </button>
+          <button type="button" class="action-btn ${post.bookmarked ? 'accented' : ''}" data-bookmark-post="${esc(post.id)}" title="Bookmark">
+            ${iconSvg('bookmark', post.bookmarked)}
+          </button>
+        </div>
+      </div>
+
+      <div class="post-caption">
+        <span class="caption-handle">@${esc(post.username)}</span>${formatRichText(post.caption)}
+      </div>
+      ${
+        post.comments.length > 0
+          ? `<button type="button" class="post-comments-preview" data-comment-post="${esc(post.id)}">View all ${post.comments.length} comment${post.comments.length === 1 ? '' : 's'}</button>`
+          : ''
+      }
+    </article>
+  `;
+}
+
+function toggleLike(postId, forceLike = false) {
+  store.update((s) => {
+    const p = s.posts.find((x) => x.id === postId);
+    if (!p) return;
+    if (forceLike && p.likedByMe) return;
+    p.likedByMe = !p.likedByMe;
+    p.likes += p.likedByMe ? 1 : -1;
+  });
+  renderApp();
+
+  // Auto-detect server-side .env AIMLAPI key when hosted via serve.ps1
+  probeLocalServerStatus().then((status) => {
+    if (status?.hasServerKey) {
+      store.update((s) => {
+        s.aiml.serverKeyReady = true;
+        s.aiml.useLocalProxy = true;
+        if (!s.aiml.baseUrl) s.aiml.baseUrl = status.baseUrl || 'https://api.aimlapi.com/v1';
+        if (!s.aiml.imageModel || s.aiml.imageModel === 'flux/schnell' || s.aiml.imageModel === 'aimlapi/seedream-5.5-uncensored') {
+          s.aiml.imageModel = status.imageModel || 'aimlapi/qwen-image-3-uncensored';
+        }
+      });
+      renderApp();
+    }
+  });
+}
+
+function bindPostCardEvents(root) {
+  root.querySelectorAll('[data-open-persona]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      pushRoute({ view: 'profile', personaId: btn.dataset.openPersona });
+    });
+  });
+
+  root.querySelectorAll('[data-like-post]').forEach((btn) => {
+    btn.addEventListener('click', () => toggleLike(btn.dataset.likePost));
+  });
+
+  // Double-tap media to like
+  root.querySelectorAll('[data-media-post]').forEach((el) => {
+    let lastTap = 0;
+    el.addEventListener('click', () => {
+      const now = Date.now();
+      if (now - lastTap < 300) {
+        const pid = el.dataset.mediaPost;
+        const burst = el.querySelector(`[data-heart-burst="${pid}"]`);
+        if (burst) {
+          burst.classList.remove('pop');
+          void burst.offsetWidth;
+          burst.classList.add('pop');
+        }
+        toggleLike(pid, true);
+      }
+      lastTap = now;
+    });
+  });
+
+  root.querySelectorAll('[data-comment-post]').forEach((btn) => {
+    btn.addEventListener('click', () => openCommentsSheet(btn.dataset.commentPost));
+  });
+
+  root.querySelectorAll('[data-repost-post]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.update((s) => {
+        const p = s.posts.find((x) => x.id === btn.dataset.repostPost);
+        if (p) p.reposted = !p.reposted;
+      });
+      showToast('Updated repost');
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-bookmark-post]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      let saved = false;
+      store.update((s) => {
+        const p = s.posts.find((x) => x.id === btn.dataset.bookmarkPost);
+        if (p) {
+          p.bookmarked = !p.bookmarked;
+          saved = p.bookmarked;
+        }
+      });
+      showToast(saved ? 'Saved to Bookmarks' : 'Removed from Bookmarks');
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-poke-persona]').forEach((btn) => {
+    btn.addEventListener('click', () => triggerPokeDm(btn.dataset.pokePersona));
+  });
+
+  root.querySelectorAll('[data-post-menu]').forEach((btn) => {
+    btn.addEventListener('click', () => openPostMenuSheet(btn.dataset.postMenu));
+  });
+}
+
+async function triggerPokeDm(personaId) {
+  const persona = store.getPersona(personaId);
+  if (!persona) return;
+  showToast(`Poking ${persona.name}...`);
+  if (!hasConfiguredKey(store.state.aiml)) {
+    pushRoute({ view: 'chat', personaId });
+    return;
+  }
+  try {
+    const reply = await chatWithDragonfly(store.state.aiml, {
+      persona,
+      messages: [
+        {
+          sender: 'me',
+          body: 'Hey! I just saw your latest post on the feed and poked you to say hi!',
+        },
+      ],
+      chatMode: store.state.settings.chatMode,
+      chatLength: 'short',
+    });
+    store.update((s) => {
+      if (!s.conversations[personaId]) {
+        s.conversations[personaId] = { personaId, unread: 0, streak: 1, messages: [] };
+      }
+      s.conversations[personaId].messages.push({
+        id: `msg-${Date.now()}`,
+        sender: 'them',
+        body: reply,
+        createdAt: Date.now(),
+        branches: [reply],
+        branchIndex: 0,
+      });
+      s.conversations[personaId].unread += 1;
+    });
+    showToast(`${persona.name} messaged you!`);
+    renderApp();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function openPostMenuSheet(postId) {
+  const post = store.state.posts.find((p) => p.id === postId);
+  if (!post) return;
+  const persona = store.getPersona(post.personaId);
+  openSheet(
+    `
+    <button type="button" class="sheet-action-row" data-act="bookmark">
+      <span class="sheet-action-icon">${iconSvg('bookmark', post.bookmarked)}</span>
+      <div><div class="settings-row-title">${post.bookmarked ? 'Remove Bookmark' : 'Save to Bookmarks'}</div></div>
+    </button>
+    <button type="button" class="sheet-action-row" data-act="chat">
+      <span class="sheet-action-icon">${iconSvg('mail')}</span>
+      <div><div class="settings-row-title">Message ${esc(post.displayName)}</div></div>
+    </button>
+    <button type="button" class="sheet-action-row" data-act="regen">
+      <span class="sheet-action-icon">${iconSvg('spark')}</span>
+      <div>
+        <div class="settings-row-title">Generate Live AI Image for Post</div>
+        <div class="settings-row-sub">Uses ${esc(store.state.aiml.imageModel)} via AIMLAPI</div>
+      </div>
+    </button>
+    ${
+      persona?.isMine
+        ? `<button type="button" class="sheet-action-row" data-act="delete" style="color:var(--status-danger);">
+            <span class="sheet-action-icon" style="background:var(--status-danger-tint);color:var(--status-danger);">${iconSvg('trash')}</span>
+            <div><div class="settings-row-title">Delete Post</div></div>
+          </button>`
+        : ''
+    }
+  `,
+    (root, close) => {
+      root.querySelector('[data-act="bookmark"]')?.addEventListener('click', () => {
+        store.update((s) => {
+          const p = s.posts.find((x) => x.id === postId);
+          if (p) p.bookmarked = !p.bookmarked;
+        });
+        close();
+        renderApp();
+      });
+      root.querySelector('[data-act="chat"]')?.addEventListener('click', () => {
+        close();
+        pushRoute({ view: 'chat', personaId: post.personaId });
+      });
+      root.querySelector('[data-act="regen"]')?.addEventListener('click', async () => {
+        close();
+        if (!requireImageQuota()) return;
+        showToast('Generating image with AIMLAPI...');
+        try {
+          const prompt = `${persona?.appearance || post.displayName}, scene: ${post.caption}, cinematic lighting`;
+          const url = await generateImage(store.state.aiml, prompt, { size: '768x1024' });
+          store.recordImageGenerated();
+          store.update((s) => {
+            const p = s.posts.find((x) => x.id === postId);
+            if (p) p.imageUrl = url;
+          });
+          const q = getQuotaStatus(store.state);
+          showToast(q.isPro ? 'Post image updated!' : `Post image updated! (${q.imagesRemainingToday}/${q.imagesLimitToday} free images left today)`);
+          renderApp();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+      root.querySelector('[data-act="delete"]')?.addEventListener('click', () => {
+        store.update((s) => {
+          s.posts = s.posts.filter((x) => x.id !== postId);
+        });
+        close();
+        showToast('Post deleted');
+        renderApp();
+      });
+    }
+  );
+}
+
+function openCommentsSheet(postId) {
+  function draw() {
+    const post = store.state.posts.find((p) => p.id === postId);
+    if (!post) return;
+    const html = `
+      <div style="padding:10px 20px 12px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;">
+        <strong style="font-size:16px;">Comments (${post.comments.length})</strong>
+        <button type="button" class="btn btn-secondary" id="ai-comment-btn" style="height:32px;font-size:12.5px;padding:0 12px;">
+          ${iconSvg('spark')} AI Reply
+        </button>
+      </div>
+      <div style="padding:12px 18px;max-height:46dvh;overflow-y:auto;display:flex;flex-direction:column;gap:12px;">
+        ${
+          post.comments.length
+            ? post.comments
+                .map(
+                  (c) => `
+                <div style="display:flex;gap:10px;align-items:flex-start;">
+                  ${renderAvatar({ name: c.username, size: 32 })}
+                  <div style="flex:1;">
+                    <div style="font-size:13.5px;font-weight:700;">@${esc(c.username)} <span style="font-weight:500;color:var(--text-secondary);margin-left:6px;">${timeAgo(c.createdAt)}</span></div>
+                    <div style="font-size:14.5px;margin-top:2px;line-height:1.4;">${formatRichText(c.body)}</div>
+                  </div>
+                </div>
+              `
+                )
+                .join('')
+            : '<div style="text-align:center;color:var(--text-secondary);padding:24px 0;">Be the first to comment.</div>'
+        }
+      </div>
+      <form id="comment-form" style="padding:10px 14px;border-top:1px solid var(--border-subtle);display:flex;gap:8px;align-items:center;">
+        <input id="comment-input" class="field-input" placeholder="Add a comment..." style="border-radius:99px;" />
+        <button type="submit" class="composer-send" aria-label="Send comment">${iconSvg('send')}</button>
+      </form>
+    `;
+
+    openSheet(html, (root) => {
+      root.querySelector('#comment-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const inp = root.querySelector('#comment-input');
+        const val = inp?.value.trim();
+        if (!val) return;
+        store.update((s) => {
+          const p = s.posts.find((x) => x.id === postId);
+          p?.comments.push({
+            id: `c-${Date.now()}`,
+            username: s.user.username,
+            body: val,
+            createdAt: Date.now(),
+          });
+        });
+        draw();
+        renderApp();
+      });
+
+      root.querySelector('#ai-comment-btn')?.addEventListener('click', async () => {
+        const persona =
+          store.state.dragonflies.find((d) => d.id !== post.personaId) ||
+          store.state.dragonflies[0];
+        if (!persona) return;
+        showToast(`Asking ${persona.name} to comment...`);
+        try {
+          const text = await generateAiComment(store.state.aiml, persona, post);
+          store.update((s) => {
+            const p = s.posts.find((x) => x.id === postId);
+            p?.comments.push({
+              id: `c-${Date.now()}`,
+              username: persona.username,
+              body: text,
+              createdAt: Date.now(),
+            });
+          });
+          draw();
+          renderApp();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+  }
+  draw();
+}
+
+// ============================================================================
+// Screen 2: Explore & Search (/search)
+// ============================================================================
+function renderSearch(headerEl, mainEl) {
+  headerEl.innerHTML = `
+    <div class="search-bar-wrap">
+      <div class="search-pill">
+        <span style="width:18px;height:18px;color:var(--text-secondary);display:inline-flex;">${iconSvg('search')}</span>
+        <input id="search-input" type="search" value="${esc(nav.searchQuery)}" placeholder="Search for images and Dragonflies..." />
+        ${
+          nav.searchQuery
+            ? `<button type="button" id="search-clear" style="color:var(--text-secondary);font-size:18px;padding:0 4px;">×</button>`
+            : ''
+        }
+      </div>
+    </div>
+  `;
+
+  const inp = headerEl.querySelector('#search-input');
+  inp?.addEventListener('input', () => {
+    nav.searchQuery = inp.value;
+    renderSearchBody(mainEl);
+  });
+  headerEl.querySelector('#search-clear')?.addEventListener('click', () => {
+    nav.searchQuery = '';
+    renderApp();
+  });
+
+  renderSearchBody(mainEl);
+}
+
+function renderSearchBody(mainEl) {
+  const q = nav.searchQuery.trim().toLowerCase();
+
+  if (q.length > 1) {
+    const matchedProfiles = store.state.dragonflies.filter(
+      (d) =>
+        d.name.toLowerCase().includes(q) ||
+        d.username.toLowerCase().includes(q) ||
+        d.bio.toLowerCase().includes(q)
+    );
+    const matchedPosts = store.state.posts.filter(
+      (p) =>
+        p.caption.toLowerCase().includes(q) ||
+        p.displayName.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q)
+    );
+
+    mainEl.innerHTML = `
+      <div class="sub-tabs">
+        <button type="button" class="sub-tab ${nav.searchTab === 'profiles' ? 'active' : ''}" data-stab="profiles">Profiles (${matchedProfiles.length})</button>
+        <button type="button" class="sub-tab ${nav.searchTab === 'photos' ? 'active' : ''}" data-stab="photos">Photos (${matchedPosts.length})</button>
+      </div>
+      <div id="search-results"></div>
+    `;
+
+    mainEl.querySelectorAll('[data-stab]').forEach((b) => {
+      b.addEventListener('click', () => {
+        nav.searchTab = b.dataset.stab;
+        renderSearchBody(mainEl);
+      });
+    });
+
+    const box = mainEl.querySelector('#search-results');
+    if (nav.searchTab === 'profiles') {
+      box.innerHTML = `
+        <button type="button" class="settings-row" id="search-create-cta">
+          <img src="assets/brand/dragonfly-mark.png" alt="" style="width:36px;height:36px;object-fit:contain;" />
+          <div class="settings-row-text">
+            <div class="settings-row-title">Create a Dragonfly</div>
+            <div class="settings-row-sub">Bring "${esc(nav.searchQuery)}" to life</div>
+          </div>
+          <span class="btn btn-primary" style="height:32px;padding:0 14px;font-size:13px;">Create</span>
+        </button>
+        ${matchedProfiles
+          .map((d) => {
+            const isF = store.state.user.followingIds.includes(d.id);
+            return `
+            <div class="settings-row">
+              <button type="button" style="display:flex;align-items:center;gap:12px;flex:1;text-align:left;" data-go-persona="${esc(d.id)}">
+                ${renderAvatar({ url: d.avatarUrl, name: d.name, size: 44, gradient: d.accentGradient })}
+                <div class="settings-row-text">
+                  <div class="settings-row-title">${esc(d.name)}</div>
+                  <div class="settings-row-sub">@${esc(d.username)} · ${esc(d.location)}</div>
+                </div>
+              </button>
+              <button type="button" class="btn ${isF ? 'btn-secondary' : 'btn-primary'}" style="height:32px;padding:0 14px;font-size:13px;" data-toggle-follow="${esc(d.id)}">${isF ? 'Following' : 'Follow'}</button>
+            </div>
+          `;
+          })
+          .join('')}
+      `;
+      box.querySelector('#search-create-cta')?.addEventListener('click', () => openCreateWizard(() => goRoot({ view: 'feed' }), openUpgradeModal));
+      box.querySelectorAll('[data-go-persona]').forEach((b) =>
+        b.addEventListener('click', () => pushRoute({ view: 'profile', personaId: b.dataset.goPersona }))
+      );
+      box.querySelectorAll('[data-toggle-follow]').forEach((b) =>
+        b.addEventListener('click', () => {
+          toggleFollow(b.dataset.toggleFollow);
+          renderSearchBody(mainEl);
+        })
+      );
+    } else {
+      box.innerHTML = matchedPosts.length
+        ? `<div class="explore-grid" style="padding-top:12px;">${matchedPosts.map(renderExploreCardHtml).join('')}</div>`
+        : `<div style="padding:56px 24px;text-align:center;color:var(--text-secondary);">No matching photos found.</div>`;
+      bindExploreCards(box);
+    }
+    return;
+  }
+
+  // Default Explore state: Category Strip + 2-Column 19:22 Card Grid
+  const filteredPosts =
+    nav.exploreCategory === 'All'
+      ? store.state.posts
+      : store.state.posts.filter((p) => p.category === nav.exploreCategory);
+
+  mainEl.innerHTML = `
+    <div class="category-strip">
+      ${EXPLORE_CATEGORIES.map(
+        (cat) => `
+        <button type="button" class="cat-chip ${nav.exploreCategory === cat ? 'active' : ''}" data-cat="${esc(cat)}">${esc(cat)}</button>
+      `
+      ).join('')}
+    </div>
+    <div class="explore-grid">
+      ${
+        filteredPosts.length
+          ? filteredPosts.map(renderExploreCardHtml).join('')
+          : `<div style="grid-column:span 2;padding:48px 20px;text-align:center;color:var(--text-secondary);">No posts in ${esc(nav.exploreCategory)} yet. Create a Dragonfly to populate this category!</div>`
+      }
+    </div>
+  `;
+
+  mainEl.querySelectorAll('[data-cat]').forEach((b) => {
+    b.addEventListener('click', () => {
+      nav.exploreCategory = b.dataset.cat;
+      renderSearchBody(mainEl);
+    });
+  });
+  bindExploreCards(mainEl);
+}
+
+function renderExploreCardHtml(post) {
+  const persona = store.getPersona(post.personaId);
+  return `
+    <div class="explore-card">
+      <button type="button" class="explore-thumb" data-open-post="${esc(post.id)}" style="background:${post.artGradient || 'var(--accent-gradient)'};">
+        ${post.imageUrl ? `<img src="${esc(post.imageUrl)}" alt="${esc(post.caption)}" loading="lazy" />` : ''}
+        <span class="explore-like-pill">
+          <span style="width:13px;height:13px;color:var(--status-danger);display:inline-flex;">${iconSvg('heart', true)}</span>
+          ${formatCount(post.likes)}
+        </span>
+      </button>
+      <div class="explore-caption">${esc(post.caption)}</div>
+      <button type="button" class="explore-author" data-open-persona="${esc(post.personaId)}">
+        ${renderAvatar({ url: persona?.avatarUrl, name: post.displayName, size: 20, gradient: persona?.accentGradient })}
+        <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(post.displayName)}</span>
+      </button>
+    </div>
+  `;
+}
+
+function bindExploreCards(root) {
+  root.querySelectorAll('[data-open-persona]').forEach((b) => {
+    b.addEventListener('click', () => pushRoute({ view: 'profile', personaId: b.dataset.openPersona }));
+  });
+  root.querySelectorAll('[data-open-post]').forEach((b) => {
+    b.addEventListener('click', () => openCommentsSheet(b.dataset.openPost));
+  });
+}
+
+// ============================================================================
+// Screen 3: Inbox (/inbox) & Direct Chat (/messages/:slug)
+// ============================================================================
+function renderInbox(headerEl, mainEl) {
+  headerEl.innerHTML = `
+    <div class="header-row">
+      <div class="header-left"><span class="header-title">Chats</span></div>
+      <div class="header-right">
+        <button type="button" class="icon-btn" id="btn-chat-mode" aria-label="Chat Settings">
+          ${iconSvg('settings')}
+        </button>
+      </div>
+    </div>
+  `;
+  headerEl.querySelector('#btn-chat-mode')?.addEventListener('click', () => {
+    pushRoute({ view: 'settings' });
+  });
+
+  const convList = Object.values(store.state.conversations)
+    .map((c) => ({ conv: c, persona: store.getPersona(c.personaId) }))
+    .filter((x) => x.persona)
+    .sort((a, b) => {
+      const ta = a.conv.messages.at(-1)?.createdAt || 0;
+      const tb = b.conv.messages.at(-1)?.createdAt || 0;
+      return tb - ta;
+    });
+
+  mainEl.innerHTML = `
+    <div style="padding-bottom:84px;">
+      ${
+        convList.length
+          ? convList
+              .map(({ conv, persona }) => {
+                const last = conv.messages.at(-1);
+                return `
+                <button type="button" class="inbox-row" data-open-chat="${esc(persona.id)}">
+                  <div class="avatar-status-ring ${esc(persona.status)}">
+                    ${renderAvatar({ url: persona.avatarUrl, name: persona.name, size: 44, gradient: persona.accentGradient })}
+                  </div>
+                  <div class="inbox-body">
+                    <div class="inbox-top">
+                      <span class="inbox-name">${esc(persona.name)}</span>
+                      <span class="inbox-time">
+                        ${conv.unread > 0 ? '<span style="width:8px;height:8px;border-radius:99px;background:var(--accent-primary);display:inline-block;"></span>' : ''}
+                        ${last ? timeAgo(last.createdAt) : ''}
+                      </span>
+                    </div>
+                    <div class="inbox-preview">
+                      ${last?.sender === 'me' ? 'You: ' : ''}${last ? formatRoleplayText(last.body) : 'Start a conversation'}
+                    </div>
+                  </div>
+                </button>
+              `;
+              })
+              .join('')
+          : `<div style="padding:72px 28px;text-align:center;">
+              <img src="assets/brand/dragonfly-mark.png" alt="" style="width:56px;height:56px;opacity:0.75;margin-bottom:12px;" />
+              <div style="font-size:18px;font-weight:700;margin-bottom:6px;">Looks empty around here</div>
+              <div style="font-size:14px;color:var(--text-secondary);">Tap the emerald button to message any Dragonfly.</div>
+            </div>`
+      }
+    </div>
+    <button type="button" class="fab-btn" id="btn-new-chat" aria-label="New Chat">${iconSvg('plus')}</button>
+  `;
+
+  mainEl.querySelectorAll('[data-open-chat]').forEach((b) => {
+    b.addEventListener('click', () => pushRoute({ view: 'chat', personaId: b.dataset.openChat }));
+  });
+
+  mainEl.querySelector('#btn-new-chat')?.addEventListener('click', () => {
+    openSheet(
+      `
+      <div style="padding:10px 20px;font-size:16px;font-weight:700;border-bottom:1px solid var(--border-subtle);">Start a New Chat</div>
+      ${store.state.dragonflies
+        .map(
+          (d) => `
+          <button type="button" class="sheet-action-row" data-pick-chat="${esc(d.id)}">
+            ${renderAvatar({ url: d.avatarUrl, name: d.name, size: 40, gradient: d.accentGradient })}
+            <div>
+              <div class="settings-row-title">${esc(d.name)}</div>
+              <div class="settings-row-sub">@${esc(d.username)} · ${esc(d.bio.slice(0, 50))}</div>
+            </div>
+          </button>
+        `
+        )
+        .join('')}
+    `,
+      (root, close) => {
+        root.querySelectorAll('[data-pick-chat]').forEach((b) => {
+          b.addEventListener('click', () => {
+            close();
+            pushRoute({ view: 'chat', personaId: b.dataset.pickChat });
+          });
+        });
+      }
+    );
+  });
+}
+
+function renderChat(headerEl, mainEl, personaId) {
+  const persona = store.getPersona(personaId);
+  if (!persona) return popRoute();
+
+  // Mark conversation read
+  if (store.state.conversations[personaId]?.unread > 0) {
+    store.update((s) => {
+      s.conversations[personaId].unread = 0;
+    });
+  }
+  if (!store.state.conversations[personaId]) {
+    store.update((s) => {
+      s.conversations[personaId] = { personaId, unread: 0, streak: 1, messages: [] };
+    });
+  }
+  const conv = store.state.conversations[personaId];
+  const isTyping = nav.chatTypingFor === personaId;
+
+  headerEl.innerHTML = `
+    <div class="header-row">
+      <div class="header-left">
+        <button type="button" class="icon-btn" id="chat-back" aria-label="Back">${iconSvg('back')}</button>
+        <button type="button" id="chat-profile-btn" style="display:flex;align-items:center;gap:10px;text-align:left;min-width:0;">
+          ${renderAvatar({ url: persona.avatarUrl, name: persona.name, size: 32, gradient: persona.accentGradient })}
+          <div style="min-width:0;">
+            <div style="font-size:15.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(persona.name)}</div>
+            <div style="font-size:12px;color:var(--accent-primary);">${isTyping ? 'Typing...' : `${esc(persona.status)} · ${esc(store.state.settings.chatMode)}`}</div>
+          </div>
+        </button>
+      </div>
+      <div class="header-right">
+        <button type="button" class="icon-btn" id="chat-settings-btn" aria-label="Chat Settings">${iconSvg('settings')}</button>
+      </div>
+    </div>
+  `;
+
+  headerEl.querySelector('#chat-back')?.addEventListener('click', popRoute);
+  headerEl.querySelector('#chat-profile-btn')?.addEventListener('click', () => {
+    pushRoute({ view: 'profile', personaId });
+  });
+  headerEl.querySelector('#chat-settings-btn')?.addEventListener('click', () => {
+    openSheet(
+      `
+      <div style="padding:12px 20px;font-weight:700;border-bottom:1px solid var(--border-subtle);">Chat Mode & Controls</div>
+      <button type="button" class="sheet-action-row" data-cmode="roleplay">
+        <span class="sheet-action-icon">${iconSvg('spark')}</span>
+        <div style="flex:1;">
+          <div class="settings-row-title">Roleplay Mode ${store.state.settings.chatMode === 'roleplay' ? '✓' : ''}</div>
+          <div class="settings-row-sub">Expressive *actions* & creative storytelling</div>
+        </div>
+      </button>
+      <button type="button" class="sheet-action-row" data-cmode="realism">
+        <span class="sheet-action-icon">${iconSvg('mail')}</span>
+        <div style="flex:1;">
+          <div class="settings-row-title">Realism Mode ${store.state.settings.chatMode === 'realism' ? '✓' : ''}</div>
+          <div class="settings-row-sub">Natural everyday texting without roleplay cues</div>
+        </div>
+      </button>
+      <button type="button" class="sheet-action-row" data-cact="clear" style="color:var(--status-danger);">
+        <span class="sheet-action-icon" style="background:var(--status-danger-tint);color:var(--status-danger);">${iconSvg('trash')}</span>
+        <div><div class="settings-row-title">Clear Chat History</div></div>
+      </button>
+    `,
+      (root, close) => {
+        root.querySelectorAll('[data-cmode]').forEach((b) => {
+          b.addEventListener('click', () => {
+            store.update((s) => {
+              s.settings.chatMode = b.dataset.cmode;
+            });
+            close();
+            renderApp();
+          });
+        });
+        root.querySelector('[data-cact="clear"]')?.addEventListener('click', () => {
+          store.update((s) => {
+            s.conversations[personaId].messages = [];
+          });
+          close();
+          renderApp();
+        });
+      }
+    );
+  });
+
+  mainEl.classList.add('no-scroll');
+  mainEl.innerHTML = `
+    <div class="chat-screen">
+      <div class="chat-messages" id="chat-scroll">
+        ${conv.messages
+          .map((m, idx) => {
+            const isLastThem = m.sender === 'them' && idx === conv.messages.length - 1;
+            const totalBranches = m.branches?.length || 1;
+            const bIdx = m.branchIndex || 0;
+            return `
+            <div class="msg-wrap ${m.sender}">
+              <div class="msg-bubble">${formatRoleplayText(m.body)}</div>
+              ${m.imageUrl ? `<img class="msg-img" src="${esc(m.imageUrl)}" alt="Generated photo" />` : ''}
+              ${
+                isLastThem
+                  ? `<div class="msg-branch-bar">
+                      ${
+                        totalBranches > 1
+                          ? `<button type="button" data-branch-prev="${esc(m.id)}">‹</button>
+                             <span>${bIdx + 1}/${totalBranches}</span>
+                             <button type="button" data-branch-next="${esc(m.id)}">›</button>`
+                          : ''
+                      }
+                      <button type="button" data-regen-msg="${esc(m.id)}">↻ Regenerate</button>
+                    </div>`
+                  : ''
+              }
+            </div>
+          `;
+          })
+          .join('')}
+        ${
+          isTyping
+            ? `<div class="msg-wrap them"><div class="typing-bubble"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></div></div>`
+            : ''
+        }
+      </div>
+
+      <form class="chat-composer" id="chat-form">
+        <button type="button" class="icon-btn" id="chat-img-btn" title="Ask Dragonfly for an AI Photo">
+          ${iconSvg('image')}
+        </button>
+        <div class="composer-input-wrap">
+          <textarea id="chat-input" class="composer-textarea" rows="1" placeholder="Write message..."></textarea>
+        </div>
+        <button type="submit" class="composer-send" id="chat-send" aria-label="Send message">${iconSvg('send')}</button>
+      </form>
+    </div>
+  `;
+
+  const scrollBox = mainEl.querySelector('#chat-scroll');
+  if (scrollBox) scrollBox.scrollTop = scrollBox.scrollHeight;
+
+  async function sendUserMessage(text) {
+    store.update((s) => {
+      s.conversations[personaId].messages.push({
+        id: `m-${Date.now()}`,
+        sender: 'me',
+        body: text,
+        createdAt: Date.now(),
+      });
+    });
+
+    nav.chatTypingFor = personaId;
+    renderApp();
+
+    try {
+      const reply = await chatWithDragonfly(store.state.aiml, {
+        persona,
+        messages: store.state.conversations[personaId].messages,
+        chatMode: store.state.settings.chatMode,
+        chatLength: store.state.settings.chatLength,
+      });
+      store.update((s) => {
+        s.conversations[personaId].messages.push({
+          id: `m-${Date.now() + 1}`,
+          sender: 'them',
+          body: reply,
+          createdAt: Date.now(),
+          branches: [reply],
+          branchIndex: 0,
+        });
+      });
+    } catch (err) {
+      showToast(err.message);
+      store.update((s) => {
+        s.conversations[personaId].messages.push({
+          id: `m-${Date.now() + 1}`,
+          sender: 'them',
+          body: `(Connect your AIMLAPI key in Settings → AI / ML API to chat live with ${persona.name}.)`,
+          createdAt: Date.now(),
+          branches: [`(Connect your AIMLAPI key in Settings → AI / ML API to chat live with ${persona.name}.)`],
+          branchIndex: 0,
+        });
+      });
+    } finally {
+      nav.chatTypingFor = null;
+      renderApp();
+    }
+  }
+
+  const form = mainEl.querySelector('#chat-form');
+  const inp = mainEl.querySelector('#chat-input');
+  inp?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      form?.requestSubmit();
+    }
+  });
+  form?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const val = inp?.value.trim();
+    if (!val || nav.chatTypingFor) return;
+    inp.value = '';
+    sendUserMessage(val);
+  });
+
+  // Request AI selfie / scene photo in chat
+  mainEl.querySelector('#chat-img-btn')?.addEventListener('click', async () => {
+    if (nav.chatTypingFor) return;
+    if (!requireImageQuota()) return;
+    nav.chatTypingFor = personaId;
+    renderApp();
+    try {
+      const lastUser = [...conv.messages].reverse().find((m) => m.sender === 'me')?.body || '';
+      const prompt = `${persona.appearance || persona.bio}, candid photo moment ${lastUser ? `inspired by: ${lastUser}` : ''}, natural lighting`;
+      const url = await generateImage(store.state.aiml, prompt, { size: '768x1024' });
+      store.recordImageGenerated();
+      store.update((s) => {
+        s.conversations[personaId].messages.push({
+          id: `m-${Date.now()}`,
+          sender: 'them',
+          body: '*snaps a quick photo and sends it over*',
+          imageUrl: url,
+          createdAt: Date.now(),
+          branches: ['*snaps a quick photo and sends it over*'],
+          branchIndex: 0,
+        });
+      });
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      nav.chatTypingFor = null;
+      renderApp();
+    }
+  });
+
+  // Regenerate & branch navigation
+  mainEl.querySelectorAll('[data-regen-msg]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const msgId = b.dataset.regenMsg;
+      const historyWithoutLast = conv.messages.slice(0, -1);
+      nav.chatTypingFor = personaId;
+      renderApp();
+      try {
+        const alt = await chatWithDragonfly(store.state.aiml, {
+          persona,
+          messages: historyWithoutLast,
+          chatMode: store.state.settings.chatMode,
+          chatLength: store.state.settings.chatLength,
+        });
+        store.update((s) => {
+          const m = s.conversations[personaId].messages.find((x) => x.id === msgId);
+          if (m) {
+            m.branches = m.branches || [m.body];
+            m.branches.push(alt);
+            m.branchIndex = m.branches.length - 1;
+            m.body = alt;
+          }
+        });
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        nav.chatTypingFor = null;
+        renderApp();
+      }
+    });
+  });
+
+  mainEl.querySelectorAll('[data-branch-prev], [data-branch-next]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const isPrev = b.hasAttribute('data-branch-prev');
+      const msgId = isPrev ? b.dataset.branchPrev : b.dataset.branchNext;
+      store.update((s) => {
+        const m = s.conversations[personaId].messages.find((x) => x.id === msgId);
+        if (!m?.branches?.length) return;
+        const len = m.branches.length;
+        m.branchIndex = ((m.branchIndex || 0) + (isPrev ? -1 : 1) + len) % len;
+        m.body = m.branches[m.branchIndex];
+      });
+      renderApp();
+    });
+  });
+}
+
+// ============================================================================
+// Screen 4: Profile (/profile & /users/:username)
+// ============================================================================
+function renderProfile(headerEl, mainEl, personaId) {
+  const isOwnerHuman = !personaId;
+  const persona = isOwnerHuman ? null : store.getPersona(personaId);
+  if (!isOwnerHuman && !persona) return popRoute();
+
+  const myDragonflies = store.state.dragonflies.filter((d) => d.isMine);
+
+  if (isOwnerHuman) {
+    const quota = getQuotaStatus(store.state);
+    headerEl.innerHTML = `
+      <div class="header-row">
+        <div class="header-left">
+          <button type="button" id="btn-account-switch" style="display:inline-flex;align-items:center;gap:6px;">
+            <span class="header-title">@${esc(store.state.user.username)}</span>
+            <span style="width:18px;height:18px;display:inline-flex;">${iconSvg('chevronDown')}</span>
+          </button>
+          <button type="button" id="btn-header-plan" class="${quota.isPro ? 'pro-badge' : 'ai-tag'}" style="cursor:pointer;">
+            ${quota.isPro ? 'PRO' : 'Upgrade'}
+          </button>
+        </div>
+        <div class="header-right">
+          <button type="button" class="icon-btn" id="btn-dreams" title="Dreams AI Camera Roll">${iconSvg('camera')}</button>
+          <button type="button" class="icon-btn" id="btn-bookmarks" title="Bookmarks">${iconSvg('bookmark')}</button>
+          <button type="button" class="icon-btn" id="btn-settings" title="Settings">${iconSvg('settings')}</button>
+        </div>
+      </div>
+    `;
+    headerEl.querySelector('#btn-header-plan')?.addEventListener('click', () => openUpgradeModal());
+    headerEl.querySelector('#btn-dreams')?.addEventListener('click', () => pushRoute({ view: 'dreams' }));
+    headerEl.querySelector('#btn-bookmarks')?.addEventListener('click', () => pushRoute({ view: 'bookmarks' }));
+    headerEl.querySelector('#btn-settings')?.addEventListener('click', () => pushRoute({ view: 'settings' }));
+    headerEl.querySelector('#btn-account-switch')?.addEventListener('click', openAccountSwitcher);
+  } else {
+    headerEl.innerHTML = `
+      <div class="header-row">
+        <div class="header-left">
+          <button type="button" class="icon-btn" id="prof-back" aria-label="Back">${iconSvg('back')}</button>
+          <span class="header-title">@${esc(persona.username)}</span>
+        </div>
+        <div class="header-right">
+          ${
+            persona.isMine
+              ? `<button type="button" class="icon-btn" id="btn-bot-settings" title="Dragonfly Settings">${iconSvg('settings')}</button>`
+              : ''
+          }
+        </div>
+      </div>
+    `;
+    headerEl.querySelector('#prof-back')?.addEventListener('click', popRoute);
+    headerEl.querySelector('#btn-bot-settings')?.addEventListener('click', () => {
+      pushRoute({ view: 'bot_settings', personaId: persona.id });
+    });
+  }
+
+  const profileData = isOwnerHuman
+    ? {
+        name: store.state.user.name,
+        avatarUrl: store.state.user.avatarUrl,
+        gradient: '',
+        subMeta: `${myDragonflies.length} Dragonfl${myDragonflies.length === 1 ? 'y' : 'ies'} · ${store.state.user.location}`,
+        following: store.state.user.followingIds.length,
+        followers: store.state.user.followersCount,
+        likes: store.state.user.likesCount,
+        bio: store.state.user.bio,
+      }
+    : {
+        name: persona.name,
+        avatarUrl: persona.avatarUrl,
+        gradient: persona.accentGradient,
+        subMeta: `By @${persona.creatorUsername} · ${persona.location}`,
+        following: persona.followingCount,
+        followers: persona.followersCount,
+        likes: persona.likesCount,
+        bio: persona.bio,
+      };
+
+  const isFollowing = !isOwnerHuman && store.state.user.followingIds.includes(persona.id);
+  const tabLabels = isOwnerHuman ? ['Dragonflies', 'Photos'] : ['Photos', 'Traits & Lore'];
+  const activeTab = nav.profileTab % 2;
+
+  const personaPosts = isOwnerHuman
+    ? store.state.posts.filter((p) => myDragonflies.some((d) => d.id === p.personaId))
+    : store.state.posts.filter((p) => p.personaId === persona.id);
+
+  mainEl.innerHTML = `
+    <div class="profile-header">
+      <div class="profile-identity">
+        ${renderAvatar({ url: profileData.avatarUrl, name: profileData.name, size: 64, gradient: profileData.gradient })}
+        <div style="min-width:0;flex:1;">
+          <h2 class="profile-name">${esc(profileData.name)}</h2>
+          <div class="profile-meta-line">${esc(profileData.subMeta)}</div>
+        </div>
+      </div>
+
+      <div class="profile-stats">
+        <div><strong>${formatCount(profileData.following)}</strong> <span>Following</span></div>
+        <div><strong>${formatCount(profileData.followers)}</strong> <span>Followers</span></div>
+        <div><strong>${formatCount(profileData.likes)}</strong> <span>Likes</span></div>
+      </div>
+
+      <p class="profile-bio">${formatRichText(profileData.bio)}</p>
+
+      <div class="profile-cta-row">
+        ${
+          isOwnerHuman
+            ? `
+              <button type="button" class="btn btn-secondary btn-full" id="btn-edit-me">Edit profile</button>
+              <button type="button" class="btn btn-gradient btn-full" id="btn-new-df">Create Dragonfly</button>
+            `
+            : `
+              <button type="button" class="btn btn-gradient btn-full" id="btn-interact">${iconSvg('spark')} Interact</button>
+              <button type="button" class="btn ${isFollowing ? 'btn-secondary' : 'btn-primary'}" style="padding:0 16px;" id="btn-follow-df">${isFollowing ? 'Following' : 'Follow'}</button>
+              <button type="button" class="btn btn-secondary btn-square" id="btn-dm-df" aria-label="Message">${iconSvg('mail')}</button>
+            `
+        }
+      </div>
+    </div>
+
+    ${
+      !isOwnerHuman && persona.memories?.length
+        ? `<div class="memories-strip">
+            ${persona.memories
+              .map(
+                (m) => `
+              <div class="memory-item">
+                <div class="memory-thumb" style="background:${m.gradient};">
+                  ${m.imageUrl ? `<img src="${esc(m.imageUrl)}" alt="${esc(m.title)}" />` : `<img src="assets/brand/dragonfly-mark.png" alt="" style="width:24px;height:24px;object-fit:contain;opacity:0.8;" />`}
+                </div>
+                <span class="memory-label">${esc(m.title)}</span>
+              </div>
+            `
+              )
+              .join('')}
+          </div>`
+        : ''
+    }
+
+    <div class="sub-tabs">
+      ${tabLabels
+        .map(
+          (lbl, idx) => `
+        <button type="button" class="sub-tab ${activeTab === idx ? 'active' : ''}" data-ptab="${idx}">${esc(lbl)}</button>
+      `
+        )
+        .join('')}
+    </div>
+
+    <div id="profile-tab-body"></div>
+  `;
+
+  mainEl.querySelectorAll('[data-ptab]').forEach((b) => {
+    b.addEventListener('click', () => {
+      nav.profileTab = Number(b.dataset.ptab);
+      renderApp();
+    });
+  });
+
+  mainEl.querySelector('#btn-new-df')?.addEventListener('click', () => {
+    openCreateWizard(() => renderApp(), openUpgradeModal);
+  });
+  mainEl.querySelector('#btn-edit-me')?.addEventListener('click', () => pushRoute({ view: 'settings' }));
+  mainEl.querySelector('#btn-follow-df')?.addEventListener('click', () => {
+    toggleFollow(persona.id);
+    renderApp();
+  });
+  mainEl.querySelector('#btn-dm-df')?.addEventListener('click', () => {
+    pushRoute({ view: 'chat', personaId: persona.id });
+  });
+  mainEl.querySelector('#btn-interact')?.addEventListener('click', () => {
+    openInteractSheet(persona);
+  });
+
+  const body = mainEl.querySelector('#profile-tab-body');
+  if (isOwnerHuman && activeTab === 0) {
+    body.innerHTML = `
+      <div class="persona-grid-2">
+        ${myDragonflies
+          .map((d) => {
+            const count = store.state.posts.filter((p) => p.personaId === d.id).length;
+            return `
+            <button type="button" class="persona-card" data-open-df="${esc(d.id)}" style="background:${d.accentGradient};">
+              ${d.avatarUrl ? `<img class="persona-card-bg" src="${esc(d.avatarUrl)}" alt="${esc(d.name)}" />` : ''}
+              <div class="persona-card-overlay">
+                <div class="persona-card-top">
+                  ${renderAvatar({ url: d.avatarUrl, name: d.name, size: 36, gradient: d.accentGradient })}
+                  <span class="persona-status-dot"></span>
+                </div>
+                <div>
+                  <div class="persona-card-name">${esc(d.name)}</div>
+                  <div class="persona-card-sub">${count} post${count === 1 ? '' : 's'}</div>
+                </div>
+              </div>
+            </button>
+          `;
+          })
+          .join('')}
+      </div>
+    `;
+    body.querySelectorAll('[data-open-df]').forEach((b) => {
+      b.addEventListener('click', () => {
+        nav.profileTab = 0;
+        pushRoute({ view: 'profile', personaId: b.dataset.openDf });
+      });
+    });
+  } else if (!isOwnerHuman && activeTab === 1) {
+    body.innerHTML = `
+      <div class="form-card">
+        <div>
+          <div class="field-label">Traits</div>
+          <div class="trait-cloud" style="margin-bottom:0;">
+            ${(persona.traits || []).map((t) => `<span class="trait-chip">${esc(t)}</span>`).join('')}
+          </div>
+        </div>
+        <div>
+          <div class="field-label">Personality</div>
+          <div style="font-size:14.5px;line-height:1.5;color:var(--text-secondary);">${esc(persona.personality)}</div>
+        </div>
+        <div>
+          <div class="field-label">Background</div>
+          <div style="font-size:14.5px;line-height:1.5;color:var(--text-secondary);">${esc(persona.background)}</div>
+        </div>
+      </div>
+    `;
+  } else {
+    body.innerHTML = `
+      <div class="photo-grid-3">
+        ${personaPosts
+          .map(
+            (p) => `
+          <button type="button" class="photo-tile" data-grid-post="${esc(p.id)}" style="background:${p.artGradient};">
+            ${p.imageUrl ? `<img src="${esc(p.imageUrl)}" alt="${esc(p.caption)}" loading="lazy" />` : ''}
+          </button>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+    body.querySelectorAll('[data-grid-post]').forEach((b) => {
+      b.addEventListener('click', () => openCommentsSheet(b.dataset.gridPost));
+    });
+  }
+}
+
+function openInteractSheet(persona) {
+  openSheet(
+    `
+    <div style="padding:12px 20px;font-weight:700;border-bottom:1px solid var(--border-subtle);">Interact with ${esc(persona.name)}</div>
+    <div style="padding:14px 20px;border-bottom:1px solid var(--border-subtle);">
+      <label class="field-label" for="interact-prompt">Direct a New AI Post (optional scenario)</label>
+      <div style="display:flex;gap:8px;">
+        <input id="interact-prompt" class="field-input" placeholder="e.g. Watching northern lights from a cabin..." />
+        <button type="button" class="btn btn-gradient" id="btn-gen-post">Post</button>
+      </div>
+    </div>
+    <button type="button" class="sheet-action-row" id="act-poke-dm">
+      <span class="sheet-action-icon">${iconSvg('spark')}</span>
+      <div>
+        <div class="settings-row-title">Poke for Instant DM</div>
+        <div class="settings-row-sub">${esc(persona.name)} will send you a fresh message</div>
+      </div>
+    </button>
+    <button type="button" class="sheet-action-row" id="act-open-chat">
+      <span class="sheet-action-icon">${iconSvg('mail')}</span>
+      <div><div class="settings-row-title">Open Chat Thread</div></div>
+    </button>
+  `,
+    (root, close) => {
+      root.querySelector('#btn-gen-post')?.addEventListener('click', async () => {
+        const direction = root.querySelector('#interact-prompt')?.value.trim() || '';
+        close();
+        await createLiveAiPost(persona, direction);
+      });
+      root.querySelector('#act-poke-dm')?.addEventListener('click', () => {
+        close();
+        triggerPokeDm(persona.id);
+      });
+      root.querySelector('#act-open-chat')?.addEventListener('click', () => {
+        close();
+        pushRoute({ view: 'chat', personaId: persona.id });
+      });
+    }
+  );
+}
+
+async function createLiveAiPost(persona, direction = '') {
+  showToast(`Generating post for ${persona.name}...`, 3500);
+  try {
+    const idea = await generatePostForDragonfly(store.state.aiml, persona, direction);
+    let imageUrl = '';
+    const quota = getQuotaStatus(store.state);
+    if (quota.canGenerateImage) {
+      try {
+        showToast('Rendering AI photo via AIMLAPI...', 4000);
+        imageUrl = await generateImage(store.state.aiml, idea.imagePrompt, { size: '768x1024' });
+        store.recordImageGenerated();
+      } catch (imgErr) {
+        showToast(`Caption posted (image skipped: ${imgErr.message})`);
+      }
+    } else {
+      showToast('Published text post! Daily 10/10 free AI image limit reached — upgrade to Pro for unlimited images.', 4200);
+    }
+    store.update((s) => {
+      s.posts.unshift({
+        id: `post-${Date.now()}`,
+        personaId: persona.id,
+        username: persona.username,
+        displayName: persona.name,
+        location: idea.location || persona.location,
+        createdAt: Date.now(),
+        category: persona.category || 'Sci-Fi',
+        imageUrl,
+        artGradient: persona.accentGradient,
+        artTag: imageUrl ? 'Generated via AIMLAPI' : 'Text Post • Upgrade for Unlimited AI Photos',
+        caption: idea.caption,
+        likes: 1,
+        likedByMe: true,
+        bookmarked: false,
+        reposted: false,
+        comments: [],
+      });
+    });
+    if (imageUrl) showToast(`${persona.name} published a new post!`);
+    goRoot({ view: 'feed' });
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function openQuickPostSheet() {
+  const persona = store.state.dragonflies[0];
+  if (persona) openInteractSheet(persona);
+}
+
+function openAccountSwitcher() {
+  openSheet(
+    `
+    <div style="padding:12px 20px;font-weight:700;border-bottom:1px solid var(--border-subtle);">Dragonflies AI Workspace</div>
+    <div class="sheet-action-row">
+      ${renderAvatar({ url: store.state.user.avatarUrl, name: store.state.user.name, size: 40 })}
+      <div style="flex:1;">
+        <div class="settings-row-title">${esc(store.state.user.name)}</div>
+        <div class="settings-row-sub">@${esc(store.state.user.username)} · Active</div>
+      </div>
+      <span style="color:var(--accent-primary);">${iconSvg('check')}</span>
+    </div>
+    <button type="button" class="sheet-action-row" id="sw-create">
+      <span class="sheet-action-icon">${iconSvg('plus')}</span>
+      <div><div class="settings-row-title" style="color:var(--accent-primary);">Create New Dragonfly</div></div>
+    </button>
+  `,
+    (root, close) => {
+      root.querySelector('#sw-create')?.addEventListener('click', () => {
+        close();
+        openCreateWizard(() => renderApp(), openUpgradeModal);
+      });
+    }
+  );
+}
+
+// ============================================================================
+// Secondary Screens: Notifications, Bookmarks, Dreams, Settings, Bot Settings
+// ============================================================================
+function renderNotifications(headerEl, mainEl) {
+  headerEl.innerHTML = `
+    <div class="header-row">
+      <div class="header-left">
+        <button type="button" class="icon-btn" id="n-back">${iconSvg('back')}</button>
+        <span class="header-title">Notifications</span>
+      </div>
+      <div class="header-right">
+        <button type="button" class="btn btn-secondary" id="n-read-all" style="height:32px;font-size:12.5px;padding:0 12px;">Mark read</button>
+      </div>
+    </div>
+  `;
+  headerEl.querySelector('#n-back')?.addEventListener('click', popRoute);
+  headerEl.querySelector('#n-read-all')?.addEventListener('click', () => {
+    store.update((s) => s.notifications.forEach((n) => (n.read = true)));
+    renderApp();
+  });
+
+  mainEl.innerHTML = store.state.notifications
+    .map(
+      (n) => `
+      <button type="button" class="notif-row" data-n-id="${esc(n.id)}" style="${n.read ? 'opacity:0.65;' : ''}">
+        ${renderAvatar({ name: n.actor, size: 44 })}
+        <div style="flex:1;min-width:0;">
+          <div style="font-size:14.5px;line-height:1.4;">
+            <strong>${esc(n.actor)}</strong> ${esc(n.action)}${n.body ? `: "${esc(n.body)}"` : ''}
+            <span style="color:var(--text-secondary);"> · ${timeAgo(n.createdAt)}</span>
+          </div>
+        </div>
+        ${!n.read ? '<span style="width:8px;height:8px;border-radius:99px;background:var(--accent-primary);flex-shrink:0;"></span>' : ''}
+      </button>
+    `
+    )
+    .join('');
+
+  mainEl.querySelectorAll('[data-n-id]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const item = store.state.notifications.find((n) => n.id === b.dataset.nId);
+      store.update((s) => {
+        const hit = s.notifications.find((n) => n.id === b.dataset.nId);
+        if (hit) hit.read = true;
+      });
+      if (item?.route) pushRoute(item.route);
+    });
+  });
+}
+
+function renderBookmarks(headerEl, mainEl) {
+  headerEl.innerHTML = `
+    <div class="header-row">
+      <div class="header-left">
+        <button type="button" class="icon-btn" id="bm-back">${iconSvg('back')}</button>
+        <span class="header-title">Bookmarks</span>
+      </div>
+    </div>
+  `;
+  headerEl.querySelector('#bm-back')?.addEventListener('click', popRoute);
+  const saved = store.state.posts.filter((p) => p.bookmarked);
+  mainEl.innerHTML = saved.length
+    ? `<div class="explore-grid" style="padding-top:14px;">${saved.map(renderExploreCardHtml).join('')}</div>`
+    : `<div style="padding:72px 24px;text-align:center;color:var(--text-secondary);">No bookmarked posts yet.</div>`;
+  bindExploreCards(mainEl);
+}
+
+function renderDreams(headerEl, mainEl) {
+  headerEl.innerHTML = `
+    <div class="header-row">
+      <div class="header-left">
+        <button type="button" class="icon-btn" id="dr-back">${iconSvg('back')}</button>
+        <span class="header-title">Dreams</span>
+      </div>
+    </div>
+  `;
+  headerEl.querySelector('#dr-back')?.addEventListener('click', popRoute);
+
+  const unrevealed = store.state.dreams.filter((d) => !d.revealed).length;
+  mainEl.innerHTML = `
+    <div style="padding:18px 24px;text-align:center;">
+      <div style="font-size:18px;font-weight:700;margin-bottom:4px;">Dreams are your AI camera roll</div>
+      <div style="font-size:13.5px;color:var(--text-secondary);">Reveal pending AI snapshots or generate a brand-new Dream with AIMLAPI.</div>
+      <div style="display:flex;gap:10px;justify-content:center;margin-top:14px;">
+        ${unrevealed > 0 ? `<button type="button" class="btn btn-gradient" id="btn-reveal-dreams">Reveal ${unrevealed} Dreams</button>` : ''}
+        <button type="button" class="btn btn-secondary" id="btn-new-dream">${iconSvg('spark')} Generate Dream</button>
+      </div>
+    </div>
+    <div class="photo-grid-3">
+      ${store.state.dreams
+        .map(
+          (d) => `
+        <div class="photo-tile" style="background:${d.gradient};display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:700;padding:8px;text-align:center;">
+          ${
+            d.imageUrl
+              ? `<img src="${esc(d.imageUrl)}" alt="${esc(d.title)}" />`
+              : `<span style="${d.revealed ? '' : 'filter:blur(5px);opacity:0.65;'}">${esc(d.title)}</span>`
+          }
+        </div>
+      `
+        )
+        .join('')}
+    </div>
+  `;
+
+  mainEl.querySelector('#btn-reveal-dreams')?.addEventListener('click', () => {
+    store.update((s) => s.dreams.forEach((d) => (d.revealed = true)));
+    showToast('All Dreams revealed!');
+    renderApp();
+  });
+
+  mainEl.querySelector('#btn-new-dream')?.addEventListener('click', async () => {
+    if (!requireImageQuota()) return;
+    showToast('Dreaming with AIMLAPI...');
+    try {
+      const url = await generateImage(
+        store.state.aiml,
+        'Surreal bioluminescent emerald dragonfly soaring over a glowing misty crystal lagoon, cinematic fantasy photography',
+        { size: '1024x1024' }
+      );
+      store.recordImageGenerated();
+      store.update((s) => {
+        s.dreams.unshift({
+          id: `d-${Date.now()}`,
+          revealed: true,
+          title: 'Live AI Dream',
+          gradient: 'var(--accent-gradient)',
+          imageUrl: url,
+        });
+      });
+      const q = getQuotaStatus(store.state);
+      showToast(q.isPro ? 'New Dream added!' : `New Dream added! (${q.imagesRemainingToday}/${q.imagesLimitToday} free images left today)`);
+      renderApp();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+}
+
+function renderSettings(headerEl, mainEl) {
+  headerEl.innerHTML = `
+    <div class="header-row">
+      <div class="header-left">
+        <button type="button" class="icon-btn" id="set-back">${iconSvg('back')}</button>
+        <span class="header-title">Settings</span>
+      </div>
+    </div>
+  `;
+  headerEl.querySelector('#set-back')?.addEventListener('click', popRoute);
+
+  const { aiml, settings, theme, user } = store.state;
+  const keyConnected = hasConfiguredKey(aiml);
+  const quota = getQuotaStatus(store.state);
+  const avatarPct = quota.isPro ? 100 : Math.min(100, Math.round((quota.avatarsUsed / quota.avatarsLimit) * 100));
+  const imgPct = quota.isPro ? 100 : Math.min(100, Math.round((quota.imagesUsedToday / quota.imagesLimitToday) * 100));
+
+  mainEl.innerHTML = `
+    <div style="padding-bottom:40px;">
+      <div style="padding:18px 20px 6px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+        <img src="assets/brand/dragonflies-lockup-wide.png" alt="Dragonflies AI" class="header-brand-lockup" />
+        ${quota.isPro ? '<span class="pro-badge">PRO · $19.99/mo</span>' : '<span class="ai-tag">FREE TIER</span>'}
+      </div>
+
+      <div class="settings-group-title">Subscription & Usage Limits</div>
+      <div class="quota-card ${quota.isPro ? 'is-pro' : ''}">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <div>
+            <div style="font-size:16px;font-weight:800;">${quota.isPro ? 'Dragonflies Pro' : 'Free Plan'}</div>
+            <div style="font-size:12.5px;color:var(--text-secondary);">${quota.isPro ? '$19.99/month · Unlimited Avatars & AI Images' : 'Posting is unlimited for everyone'}</div>
+          </div>
+          <button type="button" class="btn ${quota.isPro ? 'btn-secondary' : 'btn-gradient'}" id="btn-open-sub" style="height:36px;font-size:13px;padding:0 14px;">
+            ${quota.isPro ? 'Manage' : 'Upgrade $19.99'}
+          </button>
+        </div>
+
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:5px;">
+            <span>Avatars (Dragonflies)</span>
+            <span>${quota.isPro ? `${quota.avatarsUsed} / Unlimited` : `${quota.avatarsUsed} / ${quota.avatarsLimit}`}</span>
+          </div>
+          <div class="quota-bar-track">
+            <div class="quota-bar-fill ${!quota.isPro && quota.avatarsUsed >= quota.avatarsLimit ? 'full' : ''}" style="width:${avatarPct}%;"></div>
+          </div>
+        </div>
+
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:5px;">
+            <span>AI Images Today</span>
+            <span>${quota.isPro ? `${quota.imagesUsedToday} / Unlimited` : `${quota.imagesUsedToday} / ${quota.imagesLimitToday}`}</span>
+          </div>
+          <div class="quota-bar-track">
+            <div class="quota-bar-fill ${!quota.isPro && quota.imagesUsedToday >= quota.imagesLimitToday ? 'full' : ''}" style="width:${imgPct}%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-group-title">AI / ML API Connection</div>
+      <div class="form-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <strong style="font-size:14.5px;">AIMLAPI Provider</strong>
+          <span class="ai-tag" style="${keyConnected ? '' : 'background:var(--surface-primary);color:var(--text-secondary);'}">${aiml.apiKey?.trim() ? 'KEY SAVED' : aiml.serverKeyReady ? 'LOADED FROM .ENV' : 'NOT SET'}</span>
+        </div>
+        <div>
+          <label class="field-label" for="api-base">Base URL</label>
+          <input id="api-base" class="field-input" value="${esc(aiml.baseUrl)}" placeholder="https://api.aimlapi.com/v1" />
+        </div>
+        <div>
+          <label class="field-label" for="api-key">API Key (stored locally in your browser)</label>
+          <input id="api-key" type="password" class="field-input" value="${esc(aiml.apiKey)}" placeholder="Paste your AIMLAPI key..." autocomplete="off" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="field-label" for="api-chat-model">Chat Model</label>
+            <input id="api-chat-model" class="field-input" list="aiml-models-list" value="${esc(aiml.chatModel)}" placeholder="gpt-4o-mini" />
+          </div>
+          <div>
+            <label class="field-label" for="api-img-model">Image Model</label>
+            <input id="api-img-model" class="field-input" list="aiml-models-list" value="${esc(aiml.imageModel)}" placeholder="aimlapi/qwen-image-3-uncensored" />
+          </div>
+        </div>
+        <datalist id="aiml-models-list">
+          ${[
+            'aimlapi/qwen-image-3-uncensored',
+            'aimlapi/seedream-5.5-uncensored',
+            'gpt-4o-mini',
+            'gpt-4o',
+            'claude-3-5-sonnet-20241022',
+            'flux/schnell',
+            'flux/dev',
+            'flux-pro',
+            ...nav.discoveredModels,
+          ]
+            .filter((v, i, a) => a.indexOf(v) === i)
+            .map((m) => `<option value="${esc(m)}"></option>`)
+            .join('')}
+        </datalist>
+        <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text-secondary);cursor:pointer;">
+          <input id="api-proxy" type="checkbox" ${aiml.useLocalProxy ? 'checked' : ''} />
+          Route through local <code>serve.ps1</code> CORS proxy (/aimlapi/v1)
+        </label>
+        <div style="display:flex;gap:10px;">
+          <button type="button" class="btn btn-gradient btn-full" id="btn-save-api">Save API Settings</button>
+          <button type="button" class="btn btn-secondary" id="btn-test-api">Test</button>
+        </div>
+      </div>
+
+      <div class="settings-group-title">Display & Conversation</div>
+      <div class="form-card">
+        <div>
+          <label class="field-label" for="set-theme">Display Theme</label>
+          <select id="set-theme" class="field-select">
+            <option value="dark" ${theme === 'dark' ? 'selected' : ''}>Obsidian Dark (Bioluminescent Emerald)</option>
+            <option value="light" ${theme === 'light' ? 'selected' : ''}>Warm Pearl Light</option>
+          </select>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="field-label" for="set-chat-mode">Default Chat Mode</label>
+            <select id="set-chat-mode" class="field-select">
+              <option value="roleplay" ${settings.chatMode === 'roleplay' ? 'selected' : ''}>Roleplay</option>
+              <option value="realism" ${settings.chatMode === 'realism' ? 'selected' : ''}>Realism</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="set-chat-len">Default Chat Length</label>
+            <select id="set-chat-len" class="field-select">
+              <option value="short" ${settings.chatLength === 'short' ? 'selected' : ''}>Short</option>
+              <option value="medium" ${settings.chatLength === 'medium' ? 'selected' : ''}>Medium</option>
+              <option value="long" ${settings.chatLength === 'long' ? 'selected' : ''}>Long</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-group-title">Your Profile</div>
+      <div class="form-card">
+        <div>
+          <label class="field-label" for="me-name">Display Name</label>
+          <input id="me-name" class="field-input" value="${esc(user.name)}" />
+        </div>
+        <div>
+          <label class="field-label" for="me-bio">Bio</label>
+          <input id="me-bio" class="field-input" value="${esc(user.bio)}" />
+        </div>
+        <button type="button" class="btn btn-secondary btn-full" id="btn-save-me">Update Profile</button>
+      </div>
+
+      <div style="padding:12px 18px;">
+        <button type="button" class="btn btn-secondary btn-full" id="btn-reset-demo" style="color:var(--status-danger);">Reset Demo Feed & Personas</button>
+      </div>
+    </div>
+  `;
+
+  function readApiFields() {
+    return {
+      baseUrl: mainEl.querySelector('#api-base').value.trim() || 'https://api.aimlapi.com/v1',
+      apiKey: mainEl.querySelector('#api-key').value.trim(),
+      chatModel: mainEl.querySelector('#api-chat-model').value.trim() || 'gpt-4o-mini',
+      imageModel: mainEl.querySelector('#api-img-model').value.trim() || 'aimlapi/qwen-image-3-uncensored',
+      useLocalProxy: mainEl.querySelector('#api-proxy').checked,
+      serverKeyReady: Boolean(store.state.aiml.serverKeyReady),
+    };
+  }
+
+  mainEl.querySelector('#btn-open-sub')?.addEventListener('click', () => {
+    openUpgradeModal();
+  });
+
+  mainEl.querySelector('#btn-save-api')?.addEventListener('click', () => {
+    const cfg = readApiFields();
+    store.update((s) => {
+      s.aiml = cfg;
+    });
+    showToast('AIMLAPI settings saved');
+    renderApp();
+  });
+
+  mainEl.querySelector('#btn-test-api')?.addEventListener('click', async () => {
+    const cfg = readApiFields();
+    store.update((s) => {
+      s.aiml = cfg;
+    });
+    showToast('Testing connection to AIMLAPI...');
+    try {
+      const res = await testAimlConnection(cfg);
+      nav.discoveredModels = res.sampleModels;
+      showToast(`Connected! ${res.count} models available.`);
+      renderApp();
+    } catch (err) {
+      showToast(err.message, 4000);
+    }
+  });
+
+  mainEl.querySelector('#set-theme')?.addEventListener('change', (e) => {
+    store.update((s) => (s.theme = e.target.value));
+    applyTheme();
+  });
+  mainEl.querySelector('#set-chat-mode')?.addEventListener('change', (e) => {
+    store.update((s) => (s.settings.chatMode = e.target.value));
+  });
+  mainEl.querySelector('#set-chat-len')?.addEventListener('change', (e) => {
+    store.update((s) => (s.settings.chatLength = e.target.value));
+  });
+
+  mainEl.querySelector('#btn-save-me')?.addEventListener('click', () => {
+    store.update((s) => {
+      s.user.name = mainEl.querySelector('#me-name').value.trim() || 'You';
+      s.user.bio = mainEl.querySelector('#me-bio').value.trim();
+    });
+    showToast('Profile updated');
+  });
+
+  mainEl.querySelector('#btn-reset-demo')?.addEventListener('click', () => {
+    store.resetDemoData();
+    showToast('Demo data restored (API key preserved)');
+    goRoot({ view: 'feed' });
+  });
+}
+
+function renderBotSettings(headerEl, mainEl, personaId) {
+  const persona = store.getPersona(personaId);
+  if (!persona) return popRoute();
+
+  headerEl.innerHTML = `
+    <div class="header-row">
+      <div class="header-left">
+        <button type="button" class="icon-btn" id="bs-back">${iconSvg('back')}</button>
+        <span class="header-title">Dragonfly Settings</span>
+      </div>
+    </div>
+  `;
+  headerEl.querySelector('#bs-back')?.addEventListener('click', popRoute);
+
+  mainEl.innerHTML = `
+    <div class="form-card">
+      <div>
+        <label class="field-label" for="bs-name">Display Name</label>
+        <input id="bs-name" class="field-input" value="${esc(persona.name)}" />
+      </div>
+      <div>
+        <label class="field-label" for="bs-bio">Bio</label>
+        <textarea id="bs-bio" class="field-textarea" rows="2">${esc(persona.bio)}</textarea>
+      </div>
+      <div>
+        <label class="field-label" for="bs-personality">Personality Prompt</label>
+        <textarea id="bs-personality" class="field-textarea" rows="3">${esc(persona.personality)}</textarea>
+      </div>
+      <div>
+        <label class="field-label" for="bs-appearance">Visual Appearance Prompt</label>
+        <textarea id="bs-appearance" class="field-textarea" rows="2">${esc(persona.appearance)}</textarea>
+      </div>
+      <button type="button" class="btn btn-gradient btn-full" id="bs-save">Save Changes</button>
+      <button type="button" class="btn btn-danger btn-full" id="bs-delete">Delete Dragonfly</button>
+    </div>
+  `;
+
+  mainEl.querySelector('#bs-save')?.addEventListener('click', () => {
+    store.update((s) => {
+      const target = s.dragonflies.find((d) => d.id === personaId);
+      if (!target) return;
+      target.name = mainEl.querySelector('#bs-name').value.trim() || target.name;
+      target.bio = mainEl.querySelector('#bs-bio').value.trim();
+      target.personality = mainEl.querySelector('#bs-personality').value.trim();
+      target.appearance = mainEl.querySelector('#bs-appearance').value.trim();
+    });
+    showToast('Dragonfly updated');
+    popRoute();
+  });
+
+  mainEl.querySelector('#bs-delete')?.addEventListener('click', () => {
+    store.update((s) => {
+      s.dragonflies = s.dragonflies.filter((d) => d.id !== personaId);
+      s.posts = s.posts.filter((p) => p.personaId !== personaId);
+      delete s.conversations[personaId];
+    });
+    showToast('Dragonfly deleted');
+    goRoot({ view: 'profile' });
+  });
+}
+
+function toggleFollow(personaId) {
+  store.update((s) => {
+    const idx = s.user.followingIds.indexOf(personaId);
+    const p = s.dragonflies.find((d) => d.id === personaId);
+    if (idx >= 0) {
+      s.user.followingIds.splice(idx, 1);
+      if (p) p.followersCount = Math.max(0, p.followersCount - 1);
+    } else {
+      s.user.followingIds.push(personaId);
+      if (p) p.followersCount += 1;
+    }
+  });
+}
+
+// ============================================================================
+// Subscription Paywall & Quota Gate (Free vs Dragonflies Pro $19.99/mo)
+// ============================================================================
+function requireImageQuota() {
+  const q = getQuotaStatus(store.state);
+  if (!q.canGenerateImage) {
+    openUpgradeModal('images');
+    return false;
+  }
+  return true;
+}
+
+function openUpgradeModal(reason = null) {
+  const quota = getQuotaStatus(store.state);
+  const reasonBanner =
+    reason === 'avatars'
+      ? `<div style="margin:14px 20px 0;padding:11px 14px;border-radius:12px;background:var(--status-danger-tint);border:1px solid var(--status-danger);font-size:13px;font-weight:600;">
+           You've reached the Free tier limit of ${PLANS.free.maxAvatars} Dragonfly avatars. Upgrade to Pro for unlimited avatars!
+         </div>`
+      : reason === 'images'
+        ? `<div style="margin:14px 20px 0;padding:11px 14px;border-radius:12px;background:var(--status-danger-tint);border:1px solid var(--status-danger);font-size:13px;font-weight:600;">
+             You've used all ${PLANS.free.dailyImageLimit} free AI images for today. Posting is still free — upgrade to Pro for unlimited daily AI images!
+           </div>`
+        : '';
+
+  const html = `
+    <div class="wizard-nav">
+      <div style="width:36px;"></div>
+      <span style="font-size:15px;font-weight:700;">Membership</span>
+      <button type="button" class="icon-btn" id="pw-close" aria-label="Close">${iconSvg('close')}</button>
+    </div>
+    <div style="flex:1;overflow-y:auto;padding-bottom:28px;">
+      <div class="paywall-hero">
+        <img src="assets/brand/dragonfly-mark.png" alt="Dragonflies Pro" style="width:66px;height:66px;object-fit:contain;filter:drop-shadow(0 0 18px rgba(0,230,91,0.45));" />
+        <div style="margin-top:8px;"><span class="pro-badge">Dragonflies Pro</span></div>
+        <div class="paywall-price">$19.99<span>/month</span></div>
+        <div style="font-size:14px;color:var(--text-secondary);">Unlimited AI worlds, zero daily image caps.</div>
+      </div>
+
+      ${reasonBanner}
+
+      <div class="tier-compare-grid">
+        <div class="tier-box">
+          <div style="font-size:15px;font-weight:800;">Free</div>
+          <div style="font-size:19px;font-weight:800;">$0<span style="font-size:12px;color:var(--text-secondary);font-weight:600;">/mo</span></div>
+          <div class="tier-feature"><span class="check-dot">✓</span><span>Up to <strong>10 Avatars</strong></span></div>
+          <div class="tier-feature"><span class="check-dot">✓</span><span><strong>10 AI images</strong> / day</span></div>
+          <div class="tier-feature"><span class="check-dot">✓</span><span>Unlimited posting & chat</span></div>
+        </div>
+        <div class="tier-box pro">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <span style="font-size:15px;font-weight:800;">Pro</span>
+            <span class="pro-badge">BEST</span>
+          </div>
+          <div style="font-size:19px;font-weight:800;">$19.99<span style="font-size:12px;color:var(--text-secondary);font-weight:600;">/mo</span></div>
+          <div class="tier-feature"><span class="check-dot">✓</span><span><strong>Unlimited</strong> Avatars</span></div>
+          <div class="tier-feature"><span class="check-dot">✓</span><span><strong>Unlimited</strong> AI images / day</span></div>
+          <div class="tier-feature"><span class="check-dot">✓</span><span>Unlimited posting, chat & Pro badge</span></div>
+        </div>
+      </div>
+
+      <div style="padding:4px 20px;display:flex;flex-direction:column;gap:10px;">
+        ${
+          quota.isPro
+            ? `
+              <div style="text-align:center;font-size:14px;font-weight:700;color:var(--accent-primary);padding:6px 0;">
+                ✓ Dragonflies Pro is currently active
+              </div>
+              <button type="button" class="btn btn-secondary btn-full" id="pw-downgrade">Switch to Free Tier (Test Limits)</button>
+            `
+            : `
+              <button type="button" class="btn btn-gradient btn-full" id="pw-upgrade" style="height:48px;font-size:16px;">
+                Subscribe to Pro — $19.99/mo
+              </button>
+              <div style="text-align:center;font-size:12px;color:var(--text-secondary);line-height:1.45;">
+                Local preview unlocks Pro immediately. Ready to wire into Stripe Checkout for live recurring billing.
+              </div>
+            `
+        }
+      </div>
+    </div>
+  `;
+
+  openModal(html, (root, close) => {
+    root.querySelector('#pw-close')?.addEventListener('click', close);
+    root.querySelector('#pw-upgrade')?.addEventListener('click', () => {
+      store.update((s) => {
+        s.subscription = {
+          ...s.subscription,
+          tier: 'pro',
+          activatedAt: Date.now(),
+          renewsAt: Date.now() + 1000 * 60 * 60 * 24 * 30,
+        };
+      });
+      close();
+      showToast('Welcome to Dragonflies Pro! Unlimited avatars & images unlocked.');
+      renderApp();
+    });
+    root.querySelector('#pw-downgrade')?.addEventListener('click', () => {
+      store.update((s) => {
+        s.subscription.tier = 'free';
+      });
+      close();
+      showToast('Switched to Free Tier (10 avatars, 10 images/day).');
+      renderApp();
+    });
+  });
+}
+
+// Create Action Sheet (+ Center Button)
+function openCreateActionSheet() {
+  const quota = getQuotaStatus(store.state);
+  openSheet(
+    `
+    <button type="button" class="sheet-action-row" id="ca-dragonfly">
+      <span class="sheet-action-icon" style="background:#000;">
+        <img src="assets/brand/dragonfly-mark.png" alt="" style="width:24px;height:24px;object-fit:contain;" />
+      </span>
+      <div style="flex:1;">
+        <div class="settings-row-title">Create a Dragonfly</div>
+        <div class="settings-row-sub">${quota.isPro ? 'Pro · Unlimited Avatars' : `${quota.avatarsUsed}/${quota.avatarsLimit} Free Avatars used`}</div>
+      </div>
+      ${!quota.canCreateAvatar ? '<span class="pro-badge">PRO</span>' : ''}
+    </button>
+    <button type="button" class="sheet-action-row" id="ca-post">
+      <span class="sheet-action-icon">${iconSvg('spark')}</span>
+      <div style="flex:1;">
+        <div class="settings-row-title">Generate AI Photo Post</div>
+        <div class="settings-row-sub">${quota.isPro ? 'Pro · Unlimited AI images/day' : `Posting is free · ${quota.imagesRemainingToday}/${quota.imagesLimitToday} AI images left today`}</div>
+      </div>
+      <span class="ai-tag">LIVE</span>
+    </button>
+  `,
+    (root, close) => {
+      root.querySelector('#ca-dragonfly')?.addEventListener('click', () => {
+        close();
+        openCreateWizard((created) => {
+          pushRoute({ view: 'profile', personaId: created.id });
+        }, openUpgradeModal);
+      });
+      root.querySelector('#ca-post')?.addEventListener('click', () => {
+        close();
+        openQuickPostSheet();
+      });
+    }
+  );
+}
+
+// ============================================================================
+// Master Render & Initialization
+// ============================================================================
+function renderApp() {
+  applyTheme();
+  const route = currentRoute();
+  const headerEl = document.getElementById('app-header');
+  const mainEl = document.getElementById('app-main');
+  mainEl.classList.remove('no-scroll');
+
+  switch (route.view) {
+    case 'feed':
+      renderFeed(headerEl, mainEl);
+      break;
+    case 'search':
+      renderSearch(headerEl, mainEl);
+      break;
+    case 'inbox':
+      renderInbox(headerEl, mainEl);
+      break;
+    case 'chat':
+      renderChat(headerEl, mainEl, route.personaId);
+      break;
+    case 'profile':
+      renderProfile(headerEl, mainEl, route.personaId);
+      break;
+    case 'notifications':
+      renderNotifications(headerEl, mainEl);
+      break;
+    case 'bookmarks':
+      renderBookmarks(headerEl, mainEl);
+      break;
+    case 'dreams':
+      renderDreams(headerEl, mainEl);
+      break;
+    case 'settings':
+      renderSettings(headerEl, mainEl);
+      break;
+    case 'bot_settings':
+      renderBotSettings(headerEl, mainEl, route.personaId);
+      break;
+    default:
+      renderFeed(headerEl, mainEl);
+  }
+
+  updateTabBar();
+}
+
+function bootstrap() {
+  initDialogs();
+  const tabBar = document.getElementById('tab-bar');
+  let pressTimer = null;
+
+  tabBar.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
+    const tab = btn.dataset.tab;
+    btn.addEventListener('click', () => {
+      if (tab === 'add') {
+        openCreateActionSheet();
+        return;
+      }
+      if (tab === 'feed') {
+        if (currentRoute().view === 'feed') {
+          document.getElementById('app-main')?.scrollTo({ top: 0, behavior: 'smooth' });
+        } else {
+          goRoot({ view: 'feed' });
+        }
+      } else if (tab === 'search') {
+        goRoot({ view: 'search' });
+      } else if (tab === 'inbox') {
+        goRoot({ view: 'inbox' });
+      } else if (tab === 'profile') {
+        nav.profileTab = 0;
+        goRoot({ view: 'profile' });
+      }
+    });
+
+    // Blueprint feature: long-press (500ms) on Profile tab opens Account Switcher
+    if (tab === 'profile') {
+      btn.addEventListener('pointerdown', () => {
+        pressTimer = setTimeout(() => {
+          openAccountSwitcher();
+          pressTimer = null;
+        }, 500);
+      });
+      btn.addEventListener('pointerup', () => clearTimeout(pressTimer));
+      btn.addEventListener('pointerleave', () => clearTimeout(pressTimer));
+    }
+  });
+
+  renderApp();
+
+  // Auto-detect server-side .env AIMLAPI key when hosted via serve.ps1
+  probeLocalServerStatus().then((status) => {
+    if (status?.hasServerKey) {
+      store.update((s) => {
+        s.aiml.serverKeyReady = true;
+        s.aiml.useLocalProxy = true;
+        if (!s.aiml.baseUrl) s.aiml.baseUrl = status.baseUrl || 'https://api.aimlapi.com/v1';
+        if (!s.aiml.imageModel || s.aiml.imageModel === 'flux/schnell' || s.aiml.imageModel === 'aimlapi/seedream-5.5-uncensored') {
+          s.aiml.imageModel = status.imageModel || 'aimlapi/qwen-image-3-uncensored';
+        }
+      });
+      renderApp();
+    }
+  });
+}
+
+bootstrap();
