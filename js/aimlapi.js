@@ -10,12 +10,56 @@ export const DEFAULT_AIML_CONFIG = {
   imageModel: 'aimlapi/qwen-image-3-uncensored',
 };
 
+export function isNativeAndroidApp() {
+  return (
+    typeof window !== 'undefined' &&
+    (location.hostname === 'appassets.androidplatform.net' ||
+      Boolean(window.DragonfliesNative && typeof window.DragonfliesNative.fetchJson === 'function'))
+  );
+}
+
+const nativePendingRequests = new Map();
+let nativeReqCounter = 0;
+
+if (typeof window !== 'undefined') {
+  window.__dfNativeFetchResolve = (requestId, payloadJson) => {
+    const entry = nativePendingRequests.get(requestId);
+    if (!entry) return;
+    nativePendingRequests.delete(requestId);
+    try {
+      const parsed = JSON.parse(payloadJson);
+      entry.resolve(parsed);
+    } catch (err) {
+      entry.reject(err);
+    }
+  };
+}
+
+function nativeBridgeFetch(url, { method = 'POST', headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const id = `df_req_${Date.now()}_${++nativeReqCounter}`;
+    nativePendingRequests.set(id, { resolve, reject });
+    try {
+      window.DragonfliesNative.fetchJson(
+        id,
+        url,
+        method,
+        JSON.stringify(headers || {}),
+        body ? JSON.stringify(body) : ''
+      );
+    } catch (err) {
+      nativePendingRequests.delete(id);
+      reject(err);
+    }
+  });
+}
+
 export function hasConfiguredKey(config) {
-  return Boolean(config?.apiKey?.trim() || (config?.useLocalProxy && config?.serverKeyReady));
+  return Boolean(config?.apiKey?.trim() || (!isNativeAndroidApp() && config?.useLocalProxy && config?.serverKeyReady));
 }
 
 export async function probeLocalServerStatus() {
-  if (!location.protocol.startsWith('http')) return null;
+  if (!location.protocol.startsWith('http') || isNativeAndroidApp()) return null;
   try {
     const res = await fetch('/local-status', { cache: 'no-store' });
     if (!res.ok) return null;
@@ -27,7 +71,11 @@ export async function probeLocalServerStatus() {
 
 function resolveEndpoint(config, path) {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
-  if ((config.useLocalProxy || (!config.apiKey && config.serverKeyReady)) && location.protocol.startsWith('http')) {
+  if (
+    !isNativeAndroidApp() &&
+    (config.useLocalProxy || (!config.apiKey && config.serverKeyReady)) &&
+    location.protocol.startsWith('http')
+  ) {
     return `/aimlapi/v1${cleanPath}`;
   }
   const base = (config.baseUrl || DEFAULT_AIML_CONFIG.baseUrl).replace(/\/+$/, '');
@@ -35,9 +83,9 @@ function resolveEndpoint(config, path) {
 }
 
 async function apiRequest(config, path, { method = 'POST', body } = {}) {
-  const usingServerKey = !config.apiKey?.trim() && config.serverKeyReady;
+  const usingServerKey = !isNativeAndroidApp() && !config.apiKey?.trim() && config.serverKeyReady;
   if (!config.apiKey?.trim() && !usingServerKey) {
-    throw new Error('Add your AIMLAPI key in Settings → AI / ML API first.');
+    throw new Error('Sign in as Admin and add your AIMLAPI key in Settings → Admin API Control Room first.');
   }
 
   const headers = {
@@ -46,28 +94,44 @@ async function apiRequest(config, path, { method = 'POST', body } = {}) {
   };
 
   const url = resolveEndpoint(config, path);
-  let res;
-  try {
-    res = await fetch(url, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  } catch (networkErr) {
-    // If direct call hits CORS while served on localhost, retry via built-in local proxy automatically
-    if (!config.useLocalProxy && location.hostname === 'localhost') {
-      const proxyRes = await fetch(`/aimlapi/v1${path.startsWith('/') ? path : '/' + path}`, {
+  let resOk = false;
+  let resStatus = 0;
+  let text = '';
+
+  if (typeof window !== 'undefined' && window.DragonfliesNative && typeof window.DragonfliesNative.fetchJson === 'function') {
+    const nativeRes = await nativeBridgeFetch(url, { method, headers, body });
+    if (nativeRes.error && !nativeRes.status) {
+      throw new Error(`Network error reaching ${url}: ${nativeRes.error}`);
+    }
+    resOk = Boolean(nativeRes.ok);
+    resStatus = Number(nativeRes.status || 0);
+    text = String(nativeRes.text || '');
+  } else {
+    let res;
+    try {
+      res = await fetch(url, {
         method,
         headers,
         body: body ? JSON.stringify(body) : undefined,
       });
-      res = proxyRes;
-    } else {
-      throw new Error(`Network/CORS error reaching ${url}. Run via serve.ps1 or enable Local Proxy in Settings.`);
+    } catch (networkErr) {
+      // If direct call hits CORS while served on localhost, retry via built-in local proxy automatically
+      if (!config.useLocalProxy && location.hostname === 'localhost') {
+        const proxyRes = await fetch(`/aimlapi/v1${path.startsWith('/') ? path : '/' + path}`, {
+          method,
+          headers,
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        res = proxyRes;
+      } else {
+        throw new Error(`Network/CORS error reaching ${url}. Run via serve.ps1 or enable Local Proxy in Settings.`);
+      }
     }
+    resOk = res.ok;
+    resStatus = res.status;
+    text = await res.text();
   }
 
-  const text = await res.text();
   let json;
   try {
     json = text ? JSON.parse(text) : {};
@@ -75,8 +139,8 @@ async function apiRequest(config, path, { method = 'POST', body } = {}) {
     json = { raw: text };
   }
 
-  if (!res.ok) {
-    const msg = json?.error?.message || json?.message || `HTTP ${res.status}`;
+  if (!resOk) {
+    const msg = json?.error?.message || json?.message || `HTTP ${resStatus}`;
     throw new Error(`AIMLAPI error: ${msg}`);
   }
   return json;

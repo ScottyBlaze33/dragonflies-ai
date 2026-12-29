@@ -487,8 +487,16 @@ function loadState() {
 
 let backendSyncTimer = null;
 
+function hasLocalBackend() {
+  return (
+    location.protocol.startsWith('http') &&
+    location.hostname !== 'appassets.androidplatform.net' &&
+    !(typeof window !== 'undefined' && window.DragonfliesNative)
+  );
+}
+
 function scheduleBackendSync(stateSnapshot) {
-  if (!location.protocol.startsWith('http')) return;
+  if (!hasLocalBackend()) return;
   clearTimeout(backendSyncTimer);
   backendSyncTimer = setTimeout(() => {
     // Strip transient secrets/tokens before writing to backend db.json
@@ -514,7 +522,7 @@ export const store = {
   },
 
   async hydrateFromBackend() {
-    if (!location.protocol.startsWith('http')) return false;
+    if (!hasLocalBackend()) return false;
     try {
       const res = await fetch('/api/state', { cache: 'no-store' });
       if (!res.ok) return false;

@@ -3,3 +3,11 @@
 data/
 node_modules/
 .DS_Store
+android/local.properties
+android/.gradle/
+android/.idea/
+android/build/
+android/app/build/
+android/app/src/main/assets/www/
+*.jks
+*.keystore

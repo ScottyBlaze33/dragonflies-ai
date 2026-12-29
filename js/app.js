@@ -22,6 +22,7 @@ import {
   generateImage,
   generatePostForDragonfly,
   hasConfiguredKey,
+  isNativeAndroidApp,
   probeLocalServerStatus,
   testAimlConnection,
 } from './aimlapi.js';
@@ -142,6 +143,27 @@ function popRoute() {
   } else {
     goRoot({ view: 'feed' });
   }
+}
+
+// Android hardware back button hook called from MainActivity.java
+if (typeof window !== 'undefined') {
+  window.__dfHandleAndroidBack = () => {
+    const openDialog = document.querySelector('dialog[open]');
+    if (openDialog) {
+      openDialog.close();
+      return true;
+    }
+    if (nav.stack.length > 1) {
+      popRoute();
+      return true;
+    }
+    const route = currentRoute();
+    if (route.view !== 'feed') {
+      goRoot({ view: 'feed' });
+      return true;
+    }
+    return false;
+  };
 }
 
 function applyTheme() {
@@ -2457,13 +2479,15 @@ function renderSettings(headerEl, mainEl) {
   `;
 
   function readApiFields() {
+    const typedKey = mainEl.querySelector('#api-key')?.value.trim() || '';
+    const nativeApp = isNativeAndroidApp();
     return {
       baseUrl: mainEl.querySelector('#api-base')?.value.trim() || store.state.aiml.baseUrl,
-      apiKey: mainEl.querySelector('#api-key')?.value.trim() || '',
+      apiKey: typedKey || (nativeApp ? store.state.aiml.apiKey || '' : ''),
       chatModel: mainEl.querySelector('#api-chat-model')?.value.trim() || store.state.aiml.chatModel,
       imageModel: mainEl.querySelector('#api-img-model')?.value.trim() || 'aimlapi/qwen-image-3-uncensored',
-      useLocalProxy: true,
-      serverKeyReady: Boolean(store.state.aiml.serverKeyReady),
+      useLocalProxy: !nativeApp,
+      serverKeyReady: !nativeApp && Boolean(store.state.aiml.serverKeyReady),
     };
   }
 
@@ -2486,6 +2510,22 @@ function renderSettings(headerEl, mainEl) {
 
   mainEl.querySelector('#btn-save-api')?.addEventListener('click', async () => {
     const cfg = readApiFields();
+    if (isNativeAndroidApp()) {
+      const finalKey = cfg.apiKey || store.state.aiml.apiKey || '';
+      const preview = finalKey.length > 8 ? `${finalKey.slice(0, 4)}...${finalKey.slice(-4)}` : finalKey ? 'SAVED' : 'NOT SET';
+      store.update((s) => {
+        s.aiml.baseUrl = cfg.baseUrl;
+        s.aiml.apiKey = finalKey;
+        s.aiml.chatModel = cfg.chatModel;
+        s.aiml.imageModel = cfg.imageModel;
+        s.aiml.useLocalProxy = false;
+        s.aiml.serverKeyReady = false;
+        s.auth.keyPreview = preview;
+      });
+      showToast('Admin API config saved on this Android device!');
+      renderApp();
+      return;
+    }
     try {
       const res = await fetch('/api/admin/config', {
         method: 'POST',
@@ -2689,7 +2729,27 @@ function toggleFollow(personaId) {
   });
 }
 
+const OWNER_ADMIN_EMAILS = ['scottyblaze33@gmail.com', 'wonderfullyepicgames@gmail.com'];
+
 async function signInWithEmail(email, passcode = '', autoLocal = false) {
+  const normalized = String(email || '').trim().toLowerCase();
+  if (isNativeAndroidApp()) {
+    const isAdmin = OWNER_ADMIN_EMAILS.includes(normalized);
+    store.update((s) => {
+      s.auth = {
+        email: normalized,
+        role: isAdmin ? 'admin' : 'user',
+        isAdmin,
+        adminToken: isAdmin ? 'android-local-admin' : '',
+        keyPreview: s.aiml?.apiKey ? `${s.aiml.apiKey.slice(0, 4)}...${s.aiml.apiKey.slice(-4)}` : 'ENTER KEY',
+        previewAsRole: null,
+      };
+      s.aiml.useLocalProxy = false;
+      s.aiml.serverKeyReady = false;
+    });
+    return { email: normalized, role: isAdmin ? 'admin' : 'user', isAdmin };
+  }
+
   const res = await fetch('/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
