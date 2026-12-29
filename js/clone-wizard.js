@@ -106,9 +106,12 @@ export function openCloneWizard(onCreated, onRequireUpgrade) {
       bio: draft.story,
       appearance: draft.appearance,
     });
+    const lockedByUpload = draft.sourceMethod === 'upload';
     return {
-      isPrivate: adult.isNsfw || draft.privateToggle,
+      isPrivate: adult.isNsfw || lockedByUpload || draft.privateToggle,
       lockedByKeyword: adult.isNsfw,
+      lockedByUpload,
+      isLockedOffline: adult.isNsfw || lockedByUpload,
     };
   }
 
@@ -139,6 +142,17 @@ export function openCloneWizard(onCreated, onRequireUpgrade) {
   async function verifyAndAdvance() {
     if (!draft.sourcePhotoDataUrl) return showToast('Take a selfie or upload your photo first.');
     if (!draft.attestedSelf) return showToast('Please confirm this photo is of yourself.');
+
+    // Uploaded photos are automatically Private / Offline-Only — enforce Free tier 1-private limit upfront!
+    if (draft.sourceMethod === 'upload') {
+      const q = getQuotaStatus(store.state);
+      if (!q.canCreatePrivateAvatar) {
+        stopCamera();
+        closeModal();
+        if (typeof onRequireUpgrade === 'function') onRequireUpgrade('private_avatars');
+        return;
+      }
+    }
 
     draft.blockError = '';
 
@@ -264,12 +278,14 @@ export function openCloneWizard(onCreated, onRequireUpgrade) {
     const newClone = {
       id,
       isClone: true,
+      sourceMethod: draft.sourceMethod || 'camera',
+      isUploadedPhoto: draft.sourceMethod === 'upload',
       name: draft.name.trim() || 'My Clone',
       username: cleanHandle,
       creatorUsername: store.state.user.username,
       isMine: true,
       isActive: true,
-      isNsfw: mod.isPrivate,
+      isNsfw: mod.lockedByKeyword,
       visibility: mod.isPrivate ? 'private' : 'public',
       offlineOnly: mod.isPrivate,
       status: mod.isPrivate ? 'offline' : 'online',
@@ -435,6 +451,20 @@ export function openCloneWizard(onCreated, onRequireUpgrade) {
         </div>
       `;
     } else if (draft.step === 0) {
+      const mod = getModeration();
+      const q = getQuotaStatus(store.state);
+      const sourceNote =
+        draft.sourceMethod === 'upload'
+          ? `<div style="margin-top:12px;padding:11px 13px;border-radius:12px;background:rgba(237,135,40,0.14);border:1px solid var(--status-away);font-size:12.5px;line-height:1.4;">
+               <strong>Uploaded Photo → Private / Offline Only:</strong> Uploaded-photo avatars stay strictly personal and <strong>cannot be published publicly</strong>. Use <strong>Live Selfie</strong> to publish your Clone online.
+               ${!q.isPro ? `<div style="margin-top:4px;color:var(--text-secondary);">Free tier: ${q.privateAvatarsUsed}/${q.privateAvatarsLimit} Private/Offline character used (Pro = Unlimited).</div>` : ''}
+             </div>`
+          : draft.sourceMethod === 'camera'
+            ? `<div style="margin-top:12px;padding:10px 13px;border-radius:12px;background:var(--accent-tint);border:1px solid rgba(0,230,91,0.3);font-size:12.5px;line-height:1.4;">
+                 <strong>Live Selfie Captured:</strong> Eligible to publish online as a public Clone &amp; take group selfies!
+               </div>`
+            : '';
+
       bodyHtml = `
         ${
           draft.blockError
@@ -458,9 +488,9 @@ export function openCloneWizard(onCreated, onRequireUpgrade) {
                     <div style="width:68px;height:68px;border-radius:99px;background:var(--accent-tint);color:var(--accent-primary);display:flex;align-items:center;justify-content:center;">
                       ${iconSvg('camera')}
                     </div>
-                    <div style="font-size:16px;font-weight:700;">Take a Selfie or Upload Photo</div>
-                    <div style="font-size:13px;color:var(--text-secondary);max-width:250px;">
-                      Vision AI verifies your photo isn't a celebrity or public figure before building your Clone.
+                    <div style="font-size:16px;font-weight:700;">Live Selfie (Public) or Upload (Offline)</div>
+                    <div style="font-size:13px;color:var(--text-secondary);max-width:260px;">
+                      Live selfies can publish online. Uploaded photos stay strictly Private &amp; Offline. Celebrity filter runs on both.
                     </div>
                   </div>
                 `
@@ -478,10 +508,12 @@ export function openCloneWizard(onCreated, onRequireUpgrade) {
               `
               : `
                 <button type="button" class="btn btn-secondary btn-full" id="clone-open-cam">${iconSvg('camera')} ${draft.sourcePhotoDataUrl ? 'Retake Selfie' : 'Live Selfie'}</button>
-                <button type="button" class="btn btn-secondary btn-full" id="clone-upload-btn">${iconSvg('image')} Upload Photo</button>
+                <button type="button" class="btn btn-secondary btn-full" id="clone-upload-btn">${iconSvg('image')} Upload (Offline)</button>
               `
           }
         </div>
+
+        ${sourceNote}
 
         <label style="display:flex;align-items:flex-start;gap:10px;margin-top:14px;font-size:13px;color:var(--text-secondary);cursor:pointer;line-height:1.4;">
           <input id="clone-attest" type="checkbox" ${draft.attestedSelf ? 'checked' : ''} style="margin-top:3px;" />
@@ -559,14 +591,19 @@ export function openCloneWizard(onCreated, onRequireUpgrade) {
         </div>
 
         <div style="margin-bottom:12px;padding:10px 12px;border-radius:12px;background:${mod.isPrivate ? 'rgba(237,135,40,0.14)' : 'var(--accent-tint)'};border:1px solid ${mod.isPrivate ? 'var(--status-away)' : 'rgba(0,230,91,0.3)'};font-size:12.5px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong>${mod.isPrivate ? 'PRIVATE · Offline Only' : 'PUBLIC · Online Feed'}</strong>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <strong>${mod.isPrivate ? 'PRIVATE · Offline Only (Cannot Publish)' : 'PUBLIC · Online Feed Enabled'}</strong>
             ${
-              mod.lockedByKeyword
-                ? '<span class="ai-tag" style="color:var(--status-away);">LOCKED OFFLINE</span>'
+              mod.isLockedOffline
+                ? `<span class="ai-tag" style="color:var(--status-away);">${mod.lockedByUpload ? 'UPLOAD · OFFLINE' : 'LOCKED OFFLINE'}</span>`
                 : `<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:700;"><input type="checkbox" id="clone-priv-toggle" ${draft.privateToggle ? 'checked' : ''} /> Offline Only</label>`
             }
           </div>
+          ${
+            mod.lockedByUpload
+              ? '<div style="margin-top:4px;color:var(--text-secondary);">Uploaded-photo avatars stay private &amp; offline for personal use. Take a Live Selfie to publish publicly.</div>'
+              : ''
+          }
         </div>
 
         <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px;">

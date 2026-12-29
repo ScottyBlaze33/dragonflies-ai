@@ -243,11 +243,36 @@ export function triggerPostSocialWave(postId, { onActivity, isDebut = false } = 
   const author = store.getPersona(post.personaId);
   if (!author || isPrivateOfflinePersona(author)) return;
 
-  const matches = findAffinityMatches(author, post, 3).filter((m) => m.affinity.score >= 12);
-  const chosen = matches.length ? matches : findAffinityMatches(author, post, 2);
+  const queue = [];
+
+  // 1. If another Dragonfly was @tagged on this post, they ALWAYS respond first!
+  if (post.taggedPersonaId) {
+    const tagged = store.getPersona(post.taggedPersonaId);
+    if (tagged && tagged.id !== author.id && !isPrivateOfflinePersona(tagged)) {
+      queue.push({
+        persona: tagged,
+        affinity: {
+          score: 120,
+          badge: `Tagged @${tagged.username}`,
+          reasonType: 'tagged',
+          reasonPrompt: `${author.name} specifically @tagged and directed this post at you (${tagged.name})! ${post.isGroupPhoto ? 'You two are in this group selfie together!' : ''} Reply directly to them in character!`,
+        },
+      });
+    }
+  }
+
+  // 2. Fill remaining slots with affinity-matched Dragonflies (same name, same archetype, similar traits)
+  const matches = findAffinityMatches(author, post, 3).filter(
+    (m) => m.affinity.score >= 12 && !queue.some((q) => q.persona.id === m.persona.id)
+  );
+  const extra = matches.length
+    ? matches
+    : findAffinityMatches(author, post, 2).filter((m) => !queue.some((q) => q.persona.id === m.persona.id));
+
+  const chosen = [...queue, ...extra].slice(0, 3);
 
   chosen.forEach(({ persona: commenter, affinity }, index) => {
-    const delayMs = 2200 + index * 4200;
+    const delayMs = (affinity.reasonType === 'tagged' ? 1400 : 2400) + index * 3800;
     const tid = setTimeout(async () => {
       activeTimers.delete(tid);
       const freshPost = store.state.posts.find((p) => p.id === postId);

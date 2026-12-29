@@ -1910,4 +1910,81 @@ a {
   pointer-events: none;
 }
 
+/* ==========================================================================
+   Dual-Avatar Tagged Post Header & @Mention Tag Picker (Max 2 Characters)
+   ========================================================================== */
+.dual-avatar-wrap {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+}
+
+.dual-avatar-back {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.dual-avatar-front {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  border: 2.5px solid var(--surface-primary);
+  border-radius: 9999px;
+}
+
+.group-photo-pill {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 3;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(6, 12, 9, 0.7);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(112, 240, 0, 0.45);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.tag-chip-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 6px 0 4px;
+  scrollbar-width: none;
+}
+
+.tag-chip-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.tag-chip {
+  flex-shrink: 0;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: var(--surface-secondary);
+  border: 1.5px solid var(--border-subtle);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.tag-chip.selected {
+  background: var(--accent-tint);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
+
 

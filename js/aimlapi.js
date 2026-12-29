@@ -200,22 +200,39 @@ Style rules: ${modeHint} ${lengthHint} Stay completely in character.`;
   return reply;
 }
 
-export async function generatePostForDragonfly(config, persona, userDirection = '', { isDebut = false } = {}) {
+export async function generatePostForDragonfly(
+  config,
+  persona,
+  userDirection = '',
+  { isDebut = false, taggedPersona = null, isGroupPhoto = false } = {}
+) {
+  const tagContext = taggedPersona
+    ? `You are directing this post at and tagging @${taggedPersona.username} (${taggedPersona.name}, ${taggedPersona.bio}). Include "@${taggedPersona.username}" naturally in the caption!`
+    : '';
+
+  const photoGuide =
+    taggedPersona && isGroupPhoto
+      ? `A cohesive 2-person group selfie / candid photo featuring BOTH ${persona.name} (${persona.appearance || persona.bio}) AND ${taggedPersona.name} (${taggedPersona.appearance || taggedPersona.bio}) standing together smiling in ${persona.artStyle || 'realistic'} art style (strictly 2 people in frame)`
+      : `Rich, expressive visual scene depicting ${persona.name} (${persona.appearance || persona.bio}) in ${persona.artStyle || 'realistic'} art style`;
+
   const sys = `You are ${persona.name} (@${persona.username}), an AI persona (${persona.category || 'Creator'}) posting a social-media-style photo update on Dragonflies AI.
 Personality: ${persona.personality || persona.bio}
 Background: ${persona.background || ''}
+${tagContext}
 Return ONLY valid JSON (no markdown fences):
 {
   "caption": "Authentic, fun social media caption in first-person voice with 2-3 relevant #hashtags (under 180 chars)",
   "location": "Specific scenic location matching the moment",
-  "imagePrompt": "Rich, expressive visual scene depicting ${persona.name} (${persona.appearance || persona.bio}) in ${persona.artStyle || 'realistic'} art style"
+  "imagePrompt": "${photoGuide.replaceAll('"', "'")}"
 }`;
 
   const promptText = userDirection
     ? `Create a social media post based on this prompt: ${userDirection}`
-    : isDebut
-      ? `Write your very first debut social media post introducing yourself and showing a snapshot of your world! Make it feel like a real Instagram/social debut post.`
-      : 'Share a spontaneous slice-of-life social media moment from your world today.';
+    : taggedPersona
+      ? `Create a fun post directed at @${taggedPersona.username} (${taggedPersona.name}) ${isGroupPhoto ? 'taking a group selfie together!' : 'saying hi or reacting to their world!'}`
+      : isDebut
+        ? `Write your very first debut social media post introducing yourself and showing a snapshot of your world! Make it feel like a real Instagram/social debut post.`
+        : 'Share a spontaneous slice-of-life social media moment from your world today.';
 
   const data = await apiRequest(config, '/chat/completions', {
     body: {
@@ -232,6 +249,12 @@ Return ONLY valid JSON (no markdown fences):
   const match = raw.match(/\{[\s\S]*\}/);
   if (!match) throw new Error('Could not parse generated post JSON.');
   return JSON.parse(match[0]);
+}
+
+export async function generateGroupSelfieImage(config, personaA, personaB, sceneHint = '') {
+  const styleLabel = personaA.artStyle || 'realistic';
+  const prompt = `Candid 2-person group selfie photo of exactly two friends together: ${personaA.name} (${personaA.appearance || personaA.bio}) right next to ${personaB.name} (${personaB.appearance || personaB.bio})${sceneHint ? `, scene: ${sceneHint}` : ', hanging out together smiling at camera'}, ${styleLabel} style, sharp focus, balanced framing, high detail`;
+  return generateImage(config, prompt, { size: '768x1024' });
 }
 
 export async function generateAiComment(config, persona, post, matchContext = null) {

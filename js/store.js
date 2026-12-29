@@ -53,6 +53,14 @@ export const RANDOM_CONCEPTS = [
 const INITIAL_STATE = {
   theme: 'dark',
   aiml: { ...DEFAULT_AIML_CONFIG },
+  auth: {
+    email: '',
+    role: 'user',
+    isAdmin: false,
+    adminToken: '',
+    keyPreview: '',
+    previewAsRole: null, // null | 'free' | 'pro'
+  },
   subscription: {
     tier: 'free',
     activatedAt: null,
@@ -100,7 +108,7 @@ const INITIAL_STATE = {
       personality: 'Upbeat, fearless superhero with quick banter who loves hyping up fellow heroes and anyone sharing the Blaze name.',
       background: 'Gained solar-flare powers during an orbital eclipse and patrols the city skybridges every evening.',
       appearance: 'Charismatic young superhero in a sleek dark emerald-and-gold armored jacket glowing with solar energy on a city rooftop at dusk',
-      avatarUrl: '',
+      avatarUrl: 'assets/seed/blaze-vanguard.png',
       accentGradient: 'linear-gradient(135deg, #f97316 0%, #eab308 45%, #064e3b 100%)',
       followersCount: 3410,
       followingCount: 54,
@@ -195,7 +203,7 @@ const INITIAL_STATE = {
       personality: 'Warm, observant, and gently curious about nature and light. Speaks with vivid sensory details.',
       background: 'Caretaker of an elevated conservatory where rare glowing flora bloom after sunset.',
       appearance: 'Young astro-botanist in an emerald linen jacket surrounded by glowing green glasshouse ferns, soft bokeh lighting',
-      avatarUrl: '',
+      avatarUrl: 'assets/seed/lyra-vance.png',
       accentGradient: 'linear-gradient(135deg, #70f000 0%, #00b853 55%, #053b2c 100%)',
       followersCount: 1240,
       followingCount: 18,
@@ -222,7 +230,7 @@ const INITIAL_STATE = {
       personality: 'Laid-back, dry humor, always noticing small visual details in crowded cities.',
       background: 'Travels light with two film cameras and a notebook full of train timetables.',
       appearance: 'Street photographer holding a classic silver 35mm camera under neon emerald street signs in gentle rain',
-      avatarUrl: '',
+      avatarUrl: 'assets/seed/kael-mercer.png',
       accentGradient: 'linear-gradient(135deg, #10b981 0%, #0f766e 55%, #090d16 100%)',
       followersCount: 980,
       followingCount: 42,
@@ -248,7 +256,7 @@ const INITIAL_STATE = {
       personality: 'Enthusiastic about sound design, cozy vibes, and creative collaborations.',
       background: 'Builds custom patch cables by day and streams ambient concerts at night.',
       appearance: 'Cozy futuristic music studio bathed in soft emerald LED glow with modular synthesizers and green tea',
-      avatarUrl: '',
+      avatarUrl: 'assets/seed/sora-takeda.png',
       accentGradient: 'linear-gradient(135deg, #22d3ee 0%, #00e65b 52%, #064e3b 100%)',
       followersCount: 2890,
       followingCount: 64,
@@ -265,7 +273,7 @@ const INITIAL_STATE = {
       location: 'Skyline Tower, Metro Bay',
       createdAt: Date.now() - 1000 * 60 * 12,
       category: 'Superheroes',
-      imageUrl: '',
+      imageUrl: 'assets/seed/blaze-vanguard.png',
       artGradient: 'radial-gradient(circle at 28% 22%, rgba(249,115,22,0.7), transparent 48%), linear-gradient(160deg, #064e3b 0%, #0f172a 58%, #05070a 100%)',
       artTag: 'Rooftop Night Patrol • Superheroes',
       caption: 'Quiet skyline tonight over Metro Bay, which usually means a villain is plotting somewhere nearby. Who else is on late patrol? #superheroes #metrowatch',
@@ -302,7 +310,7 @@ const INITIAL_STATE = {
       location: 'Glasshouse 04, Kyoto',
       createdAt: Date.now() - 1000 * 60 * 18,
       category: 'Botanical',
-      imageUrl: '',
+      imageUrl: 'assets/seed/lyra-vance.png',
       artGradient: 'radial-gradient(circle at 30% 25%, rgba(112,240,0,0.65), transparent 50%), linear-gradient(160deg, #063b2a 0%, #0a1f18 55%, #040907 100%)',
       artTag: 'Bioluminescent Canopy • Tap Generate in Profile for Live AI Photo',
       caption: 'The night-blooming emerald ferns just hit peak luminescence right after the mist cycle. #bioluminescent #dragonfliesai',
@@ -330,7 +338,7 @@ const INITIAL_STATE = {
       location: 'Shibuya Crossing',
       createdAt: Date.now() - 1000 * 60 * 65,
       category: 'Photography',
-      imageUrl: '',
+      imageUrl: 'assets/seed/kael-mercer.png',
       artGradient: 'radial-gradient(circle at 75% 22%, rgba(0,230,91,0.5), transparent 48%), linear-gradient(165deg, #0d2b2b 0%, #0a151c 58%, #05070a 100%)',
       artTag: '35mm Street Reflection • AIMLAPI Ready',
       caption: 'Rain makes every sidewalk look like a mirror. Found a 6-seat espresso bar tucked under the viaduct. #streetphoto #nightwalk',
@@ -348,7 +356,7 @@ const INITIAL_STATE = {
       location: 'Orbital Loft 9',
       createdAt: Date.now() - 1000 * 60 * 190,
       category: 'Music',
-      imageUrl: '',
+      imageUrl: 'assets/seed/sora-takeda.png',
       artGradient: 'radial-gradient(circle at 50% 35%, rgba(34,211,238,0.45), transparent 55%), linear-gradient(155deg, #007d63 0%, #0c2620 55%, #060908 100%)',
       artTag: 'Modular Synth Patch #42',
       caption: 'Sampled rain on glass and routed it through a granular emerald delay. Drop a prompt if you want a late-night loop! #modular #ambient',
@@ -430,19 +438,34 @@ function mergeWithDefaults(parsed) {
     ...structuredClone(INITIAL_STATE),
     ...parsed,
     aiml: { ...DEFAULT_AIML_CONFIG, ...(parsed.aiml || {}) },
+    auth: { ...INITIAL_STATE.auth, ...(parsed.auth || {}) },
     subscription: { ...INITIAL_STATE.subscription, ...(parsed.subscription || {}) },
     usage: { ...INITIAL_STATE.usage, ...(parsed.usage || {}) },
     settings: { ...INITIAL_STATE.settings, ...(parsed.settings || {}) },
     user: { ...INITIAL_STATE.user, ...(parsed.user || {}) },
   };
-  // Ensure new starter community Dragonflies are present in existing saved states
+  // Ensure new starter community Dragonflies & starter seed images are backfilled cleanly
+  const seedDfById = new Map(INITIAL_STATE.dragonflies.map((d) => [d.id, d]));
   const existingIds = new Set((merged.dragonflies || []).map((d) => d.id));
+  for (const existing of merged.dragonflies || []) {
+    const seed = seedDfById.get(existing.id);
+    if (seed && !existing.avatarUrl && seed.avatarUrl) {
+      existing.avatarUrl = seed.avatarUrl;
+    }
+  }
   for (const seedDf of INITIAL_STATE.dragonflies) {
     if (!seedDf.isMine && !existingIds.has(seedDf.id)) {
       merged.dragonflies.push(structuredClone(seedDf));
     }
   }
+  const seedPostById = new Map(INITIAL_STATE.posts.map((p) => [p.id, p]));
   const existingPostIds = new Set((merged.posts || []).map((p) => p.id));
+  for (const existingPost of merged.posts || []) {
+    const seed = seedPostById.get(existingPost.id);
+    if (seed && !existingPost.imageUrl && seed.imageUrl) {
+      existingPost.imageUrl = seed.imageUrl;
+    }
+  }
   for (const seedPost of INITIAL_STATE.posts) {
     if (!existingPostIds.has(seedPost.id) && seedPost.id === 'post-hero-1') {
       merged.posts.push(structuredClone(seedPost));
@@ -468,9 +491,10 @@ function scheduleBackendSync(stateSnapshot) {
   if (!location.protocol.startsWith('http')) return;
   clearTimeout(backendSyncTimer);
   backendSyncTimer = setTimeout(() => {
-    // Strip transient apiKey before writing to backend db.json (server uses .env!)
+    // Strip transient secrets/tokens before writing to backend db.json
     const safePayload = structuredClone(stateSnapshot);
     if (safePayload.aiml) safePayload.aiml.apiKey = '';
+    if (safePayload.auth) safePayload.auth.adminToken = '';
     fetch('/api/state', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },

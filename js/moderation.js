@@ -67,10 +67,19 @@ export function detectAdultContent(input) {
 
 /**
  * Returns true if a Dragonfly must remain strictly offline/private and cannot publish publicly.
+ * Covers NSFW/adult characters AND characters created from uploaded photos (only Live Selfies may publish).
  */
 export function isPrivateOfflinePersona(persona) {
   if (!persona) return false;
-  if (persona.isNsfw || persona.visibility === 'private' || persona.offlineOnly) return true;
+  if (
+    persona.isNsfw ||
+    persona.isUploadedPhoto ||
+    persona.sourceMethod === 'upload' ||
+    persona.visibility === 'private' ||
+    persona.offlineOnly
+  ) {
+    return true;
+  }
   return detectAdultContent(persona).isNsfw;
 }
 

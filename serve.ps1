@@ -18,6 +18,9 @@ $EnvConfig = @{
   AIMLAPI_API_KEY     = ''
   AIMLAPI_CHAT_MODEL  = 'gpt-4o-mini'
   AIMLAPI_IMAGE_MODEL = 'aimlapi/qwen-image-3-uncensored'
+  ADMIN_EMAILS        = ''
+  ADMIN_PASSCODE      = ''
+  SUPPORT_EMAIL       = 'WonderfullyEpicGames@gmail.com'
 }
 $EnvFile = Join-Path $Root '.env'
 if (Test-Path -LiteralPath $EnvFile -PathType Leaf) {
@@ -28,6 +31,38 @@ if (Test-Path -LiteralPath $EnvFile -PathType Leaf) {
       $EnvConfig[$parts[0].Trim()] = $parts[1].Trim()
     }
   }
+}
+
+$AdminSessions = @{}
+
+function Save-EnvFile {
+  $orderedKeys = @(
+    'AIMLAPI_BASE_URL',
+    'AIMLAPI_API_KEY',
+    'AIMLAPI_CHAT_MODEL',
+    'AIMLAPI_IMAGE_MODEL',
+    'ADMIN_EMAILS',
+    'ADMIN_PASSCODE',
+    'SUPPORT_EMAIL'
+  )
+  $outLines = @()
+  foreach ($k in $orderedKeys) {
+    $outLines += "$k=$($EnvConfig[$k])"
+  }
+  [System.IO.File]::WriteAllLines($EnvFile, $outLines, [System.Text.UTF8Encoding]::new($false))
+}
+
+function Get-MaskedKey([string]$Key) {
+  if ([string]::IsNullOrWhiteSpace($Key)) { return 'Not set' }
+  if ($Key.Length -le 8) { return '••••••••' }
+  return "$($Key.Substring(0,4))••••$($Key.Substring($Key.Length - 4))"
+}
+
+function Test-IsAdminEmail([string]$Email) {
+  if ([string]::IsNullOrWhiteSpace($Email)) { return $false }
+  $norm = $Email.Trim().ToLowerInvariant()
+  $list = ($EnvConfig.ADMIN_EMAILS -split ',') | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ }
+  return $list -contains $norm
 }
 
 $Listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
@@ -129,16 +164,107 @@ try {
       $PathOnly = $UrlPath.Split('?')[0]
       $QueryPart = if ($UrlPath.Contains('?')) { '?' + $UrlPath.Split('?', 2)[1] } else { '' }
 
-      # Local status endpoint (reports whether .env key is loaded without exposing the secret)
+      # Local status endpoint (public-safe metadata; never exposes API key or admin secrets)
       if ($PathOnly -eq '/local-status') {
+        $PrimaryAdmin = (($EnvConfig.ADMIN_EMAILS -split ',')[0]).Trim()
         $StatusObj = @{
           hasServerKey   = [bool]($EnvConfig.AIMLAPI_API_KEY)
           baseUrl        = $EnvConfig.AIMLAPI_BASE_URL
           chatModel      = $EnvConfig.AIMLAPI_CHAT_MODEL
           imageModel     = $EnvConfig.AIMLAPI_IMAGE_MODEL
           backendStorage = $true
+          supportEmail   = $EnvConfig.SUPPORT_EMAIL
+          localAdminHint = $PrimaryAdmin
         } | ConvertTo-Json -Compress
         Send-HttpResponse $Stream 200 'OK' 'application/json; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes($StatusObj))
+        $Client.Close()
+        continue
+      }
+
+      # Auth login endpoint (/api/auth/login) — checks Admin email & issues server-verified adminToken
+      if ($PathOnly -eq '/api/auth/login' -and $Method -eq 'POST') {
+        $BodyJson = if ($BodyBytes) { [System.Text.Encoding]::UTF8.GetString($BodyBytes) | ConvertFrom-Json } else { $null }
+        $Email = if ($BodyJson -and $BodyJson.email) { [string]$BodyJson.email } else { '' }
+        $Passcode = if ($BodyJson -and $BodyJson.passcode) { [string]$BodyJson.passcode } else { '' }
+        $AutoLocal = [bool]($BodyJson -and $BodyJson.autoLocal)
+
+        if ([string]::IsNullOrWhiteSpace($Email)) {
+          $Err = '{"error":"Please enter an email address."}'
+          Send-HttpResponse $Stream 400 'Bad Request' 'application/json; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes($Err))
+          $Client.Close()
+          continue
+        }
+
+        $IsAdmin = Test-IsAdminEmail $Email
+        if ($IsAdmin) {
+          # Allow seamless unlock on local loopback auto-boot OR matching passcode
+          $PassOk = $AutoLocal -or [string]::IsNullOrWhiteSpace($EnvConfig.ADMIN_PASSCODE) -or ($Passcode -eq $EnvConfig.ADMIN_PASSCODE)
+          if (-not $PassOk) {
+            $Err = '{"error":"Invalid administrator passcode.","requirePasscode":true}'
+            Send-HttpResponse $Stream 401 'Unauthorized' 'application/json; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes($Err))
+            $Client.Close()
+            continue
+          }
+          $Token = [Guid]::NewGuid().ToString('N')
+          $AdminSessions[$Token] = $Email.Trim()
+          $Resp = @{
+            ok         = $true
+            email      = $Email.Trim()
+            role       = 'admin'
+            isAdmin    = $true
+            adminToken = $Token
+            config     = @{
+              baseUrl    = $EnvConfig.AIMLAPI_BASE_URL
+              chatModel  = $EnvConfig.AIMLAPI_CHAT_MODEL
+              imageModel = $EnvConfig.AIMLAPI_IMAGE_MODEL
+              keyPreview = Get-MaskedKey $EnvConfig.AIMLAPI_API_KEY
+            }
+          } | ConvertTo-Json -Depth 4 -Compress
+          Send-HttpResponse $Stream 200 'OK' 'application/json; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes($Resp))
+          $Client.Close()
+          continue
+        }
+
+        $UserResp = @{
+          ok      = $true
+          email   = $Email.Trim()
+          role    = 'user'
+          isAdmin = $false
+        } | ConvertTo-Json -Compress
+        Send-HttpResponse $Stream 200 'OK' 'application/json; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes($UserResp))
+        $Client.Close()
+        continue
+      }
+
+      # Admin-only live API configuration update (/api/admin/config)
+      if ($PathOnly -eq '/api/admin/config' -and ($Method -eq 'POST' -or $Method -eq 'PUT')) {
+        $AdmTok = if ($Headers.ContainsKey('x-admin-token')) { $Headers['x-admin-token'] } else { '' }
+        if (-not $AdmTok -or -not $AdminSessions.ContainsKey($AdmTok)) {
+          $Err = '{"error":"Administrator authorization required."}'
+          Send-HttpResponse $Stream 403 'Forbidden' 'application/json; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes($Err))
+          $Client.Close()
+          continue
+        }
+        $BodyJson = if ($BodyBytes) { [System.Text.Encoding]::UTF8.GetString($BodyBytes) | ConvertFrom-Json } else { $null }
+        if ($BodyJson) {
+          if ($BodyJson.baseUrl) { $EnvConfig.AIMLAPI_BASE_URL = ([string]$BodyJson.baseUrl).Trim() }
+          if ($BodyJson.apiKey -and -not [string]::IsNullOrWhiteSpace([string]$BodyJson.apiKey)) {
+            $EnvConfig.AIMLAPI_API_KEY = ([string]$BodyJson.apiKey).Trim()
+          }
+          if ($BodyJson.chatModel) { $EnvConfig.AIMLAPI_CHAT_MODEL = ([string]$BodyJson.chatModel).Trim() }
+          if ($BodyJson.imageModel) { $EnvConfig.AIMLAPI_IMAGE_MODEL = ([string]$BodyJson.imageModel).Trim() }
+          Save-EnvFile
+        }
+        $Resp = @{
+          ok     = $true
+          config = @{
+            baseUrl    = $EnvConfig.AIMLAPI_BASE_URL
+            chatModel  = $EnvConfig.AIMLAPI_CHAT_MODEL
+            imageModel = $EnvConfig.AIMLAPI_IMAGE_MODEL
+            keyPreview = Get-MaskedKey $EnvConfig.AIMLAPI_API_KEY
+          }
+        } | ConvertTo-Json -Depth 4 -Compress
+        Send-HttpResponse $Stream 200 'OK' 'application/json; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes($Resp))
         $Client.Close()
         continue
       }

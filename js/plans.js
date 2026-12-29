@@ -54,9 +54,26 @@ export function ensureUsageFresh(state) {
   }
 }
 
+export function isAdminAccount(state) {
+  return Boolean(state?.auth?.isAdmin && state?.auth?.adminToken);
+}
+
+export function isEffectiveAdmin(state) {
+  return isAdminAccount(state) && !state?.auth?.previewAsRole;
+}
+
 export function getQuotaStatus(state) {
   ensureUsageFresh(state);
-  const isPro = state.subscription.tier === 'pro';
+  const adminActive = isEffectiveAdmin(state);
+  const preview = isAdminAccount(state) ? state.auth.previewAsRole : null;
+  const isPro = adminActive
+    ? true
+    : preview === 'pro'
+      ? true
+      : preview === 'free'
+        ? false
+        : state.subscription.tier === 'pro';
+  const showSubscriptionUi = !adminActive;
   const plan = isPro ? PLANS.pro : PLANS.free;
   const myAvatars = (state.dragonflies || []).filter((d) => d.isMine);
   const avatarsUsed = myAvatars.length;
@@ -64,7 +81,9 @@ export function getQuotaStatus(state) {
   const imagesUsedToday = state.usage.imagesGeneratedToday || 0;
 
   return {
+    isAdmin: adminActive,
     isPro,
+    showSubscriptionUi,
     plan,
     avatarsUsed,
     avatarsLimit: plan.maxAvatars,

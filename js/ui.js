@@ -31,13 +31,23 @@ export function renderAvatar({ url, name = 'D', size = 36, gradient = '' }) {
   return `<span class="avatar avatar-${size} avatar-fallback"${style} aria-label="${esc(name)}">${initials}</span>`;
 }
 
-export function showToast(message, duration = 2600) {
-  const root = document.getElementById('toast-root');
-  if (!root) return;
+export function showToast(message, duration = 2800) {
+  // If a top-layer <dialog> is open, mount toast inside it so it is never obscured behind the modal
+  const openDialog = document.querySelector('dialog[open]');
+  let host = document.getElementById('toast-root');
+  if (openDialog) {
+    host = openDialog.querySelector('.dialog-toast-root');
+    if (!host) {
+      host = document.createElement('div');
+      host.className = 'toast-root dialog-toast-root';
+      openDialog.appendChild(host);
+    }
+  }
+  if (!host) return;
   const el = document.createElement('div');
   el.className = 'toast';
   el.textContent = message;
-  root.appendChild(el);
+  host.appendChild(el);
   setTimeout(() => {
     el.style.opacity = '0';
     el.style.transform = 'translateY(-6px)';

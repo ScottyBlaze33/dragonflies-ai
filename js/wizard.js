@@ -34,6 +34,7 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
     avatarCandidates: [],
     selectedAvatar: '',
     privateToggle: false,
+    genError: '',
     busy: false,
     busyLabel: '',
   };
@@ -150,6 +151,7 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
     const styleObj = ART_STYLES.find((s) => s.id === draft.artStyle) || ART_STYLES[0];
     const prompt = `${draft.appearance || draft.concept}, ${styleObj.name} style, ${styleObj.hint}, high quality portrait`;
 
+    draft.genError = '';
     draft.busy = true;
     draft.busyLabel = `Generating portrait (${store.state.aiml.imageModel})...`;
     render();
@@ -165,7 +167,8 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
           : `Portrait generated! (${updatedQuota.imagesRemainingToday}/${updatedQuota.imagesLimitToday} free images left today)`
       );
     } catch (err) {
-      showToast(err.message);
+      draft.genError = err.message || 'Image generation failed.';
+      showToast(draft.genError, 4500);
     } finally {
       draft.busy = false;
       draft.busyLabel = '';
@@ -481,6 +484,13 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
             }
           </div>
         </div>
+        ${
+          draft.genError
+            ? `<div style="margin-bottom:10px;padding:10px 12px;border-radius:12px;background:var(--status-danger-tint);border:1px solid var(--status-danger);font-size:12.5px;font-weight:600;">
+                 ${esc(draft.genError)}
+               </div>`
+            : ''
+        }
         <div class="avatar-batch-grid">
           ${
             draft.avatarCandidates.length
@@ -663,6 +673,10 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
         if (nextIdx < nextSteps.length) {
           draft.step = nextSteps[nextIdx];
           render();
+          // Auto-generate the first AI portrait preview upon reaching Step 6!
+          if (draft.step === 6 && draft.avatarCandidates.length === 0 && hasConfiguredKey(store.state.aiml) && getQuotaStatus(store.state).canGenerateImage) {
+            runAvatarGeneration();
+          }
         }
       });
 
