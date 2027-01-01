@@ -6,7 +6,7 @@ export const DEFAULT_AIML_CONFIG = {
   apiKey: '',
   useLocalProxy: false,
   serverKeyReady: false,
-  chatModel: 'gpt-4o-mini',
+  chatModel: 'aimlapi/deepseek-v4.1-flash-1214-uncensored',
   imageModel: 'aimlapi/qwen-image-3-uncensored',
 };
 
@@ -22,6 +22,17 @@ const nativePendingRequests = new Map();
 let nativeReqCounter = 0;
 
 if (typeof window !== 'undefined') {
+  window.__dfNativeFetchReady = (requestId) => {
+    const entry = nativePendingRequests.get(requestId);
+    if (!entry) return;
+    nativePendingRequests.delete(requestId);
+    try {
+      const payloadJson = window.DragonfliesNative?.takeResponse?.(requestId) || '{}';
+      entry.resolve(JSON.parse(payloadJson));
+    } catch (err) {
+      entry.reject(err);
+    }
+  };
   window.__dfNativeFetchResolve = (requestId, payloadJson) => {
     const entry = nativePendingRequests.get(requestId);
     if (!entry) return;
@@ -33,6 +44,15 @@ if (typeof window !== 'undefined') {
       entry.reject(err);
     }
   };
+}
+
+function extractAssistantText(data) {
+  const msg = data?.choices?.[0]?.message;
+  const raw = typeof msg?.content === 'string' ? msg.content : '';
+  // Strip any <think>...</think> reasoning tags from reasoning/uncensored models
+  const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  if (cleaned) return cleaned;
+  return '';
 }
 
 function nativeBridgeFetch(url, { method = 'POST', headers = {}, body } = {}) {
@@ -147,12 +167,25 @@ async function apiRequest(config, path, { method = 'POST', body } = {}) {
 }
 
 export async function testAimlConnection(config) {
-  const data = await apiRequest(config, '/models', { method: 'GET' });
-  const list = Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
+  const model = config.chatModel || DEFAULT_AIML_CONFIG.chatModel;
+  const data = await apiRequest(config, '/chat/completions', {
+    body: {
+      model,
+      max_tokens: 40,
+      messages: [{ role: 'user', content: 'Reply with OK.' }],
+    },
+  });
+  const reply = extractAssistantText(data) || 'OK';
   return {
     ok: true,
-    count: list.length,
-    sampleModels: list.slice(0, 60).map((m) => m.id || m.name).filter(Boolean),
+    model: data?.model || model,
+    reply,
+    sampleModels: [
+      'aimlapi/deepseek-v4.1-flash-1214-uncensored',
+      'aimlapi/qwen-image-3-uncensored',
+      'gpt-4o-mini',
+      'gpt-4o',
+    ],
   };
 }
 
@@ -182,7 +215,7 @@ Return ONLY valid JSON (no markdown fences) with these exact keys:
     },
   });
 
-  const raw = data?.choices?.[0]?.message?.content || '';
+  const raw = extractAssistantText(data);
   const match = raw.match(/\{[\s\S]*\}/);
   if (!match) throw new Error('Model returned unexpected format while crafting persona.');
   const parsed = JSON.parse(match[0]);
@@ -259,7 +292,7 @@ Style rules: ${modeHint} ${lengthHint} Stay completely in character.`;
     },
   });
 
-  const reply = data?.choices?.[0]?.message?.content?.trim();
+  const reply = extractAssistantText(data);
   if (!reply) throw new Error('Empty chat response from AIMLAPI.');
   return reply;
 }
@@ -309,7 +342,7 @@ Return ONLY valid JSON (no markdown fences):
     },
   });
 
-  const raw = data?.choices?.[0]?.message?.content || '';
+  const raw = extractAssistantText(data);
   const match = raw.match(/\{[\s\S]*\}/);
   if (!match) throw new Error('Could not parse generated post JSON.');
   return JSON.parse(match[0]);
@@ -344,7 +377,7 @@ Write a natural, punchy social media comment (1 sentence, under 125 chars, no qu
       ],
     },
   });
-  return data?.choices?.[0]?.message?.content?.trim().replace(/^["']|["']$/g, '') || 'Love this vibe!';
+  return extractAssistantText(data).replace(/^["']|["']$/g, '') || 'Love this vibe!';
 }
 
 /**
@@ -364,9 +397,14 @@ Analyze the submitted portrait photo and return ONLY valid JSON (no markdown fen
 }
 Err on the side of protecting publicity rights if the image clearly depicts a famous public figure.`;
 
+  // Vision celebrity-shield requires a multimodal vision model (gpt-4o-mini / gpt-4o)
+  const visionModel = /gpt-4o|claude-3|gemini/i.test(config.chatModel || '')
+    ? config.chatModel
+    : 'gpt-4o-mini';
+
   const data = await apiRequest(config, '/chat/completions', {
     body: {
-      model: config.chatModel || 'gpt-4o-mini',
+      model: visionModel,
       temperature: 0.1,
       max_tokens: 350,
       messages: [
@@ -388,7 +426,7 @@ Err on the side of protecting publicity rights if the image clearly depicts a fa
     },
   });
 
-  const raw = data?.choices?.[0]?.message?.content || '';
+  const raw = extractAssistantText(data);
   const match = raw.match(/\{[\s\S]*\}/);
   if (!match) {
     throw new Error('Could not verify photo with vision model. Make sure your Chat Model supports vision (e.g. gpt-4o-mini or gpt-4o).');

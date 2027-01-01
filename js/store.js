@@ -76,6 +76,7 @@ const INITIAL_STATE = {
     chatLength: 'medium',
     contentFilter: 'standard',
     livingFeed: true,
+    uiScale: 1,
     notifLikes: true,
     notifComments: true,
     notifMessages: true,

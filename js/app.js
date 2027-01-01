@@ -169,6 +169,8 @@ if (typeof window !== 'undefined') {
 function applyTheme() {
   const isDark = store.state.theme !== 'light';
   document.documentElement.classList.toggle('dark', isDark);
+  const scale = Number(store.state.settings?.uiScale) || 1;
+  document.documentElement.style.setProperty('--ui-scale', String(Math.max(0.8, Math.min(1.25, scale))));
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = isDark ? '#070A08' : '#FBFBF8';
 }
@@ -412,7 +414,7 @@ function renderPostCardHtml(post, affinityBadge = '') {
       </div>
       ${
         latestComment
-          ? `<div style="padding:5px 18px 0;font-size:13.5px;color:var(--text-secondary);line-height:1.35;">
+          ? `<div style="padding:4px clamp(12px,3.5vw,16px) 0;font-size:0.82rem;color:var(--text-secondary);line-height:1.38;overflow-wrap:anywhere;">
                <strong style="color:var(--text-primary);">@${esc(latestComment.username)}</strong>
                ${latestComment.matchBadge ? `<span class="ai-tag" style="margin:0 4px;">${esc(latestComment.matchBadge)}</span>` : ''}
                ${esc(latestComment.body)}
@@ -2290,14 +2292,14 @@ function renderSettings(headerEl, mainEl) {
   const accountCardHtml = `
     <div class="settings-group-title">Account</div>
     <div class="form-card">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
-        <div style="min-width:0;">
-          <div style="font-size:14.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(auth.email || 'Not signed in')}</div>
-          <div style="font-size:12.5px;color:var(--text-secondary);">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div style="min-width:0;flex:1 1 160px;">
+          <div style="font-size:0.9rem;font-weight:700;overflow-wrap:anywhere;">${esc(auth.email || 'Not signed in')}</div>
+          <div style="font-size:0.78rem;color:var(--text-secondary);">
             ${realAdmin ? 'Administrator (Permanent Unlimited Access)' : 'Standard Account'}
           </div>
         </div>
-        <button type="button" class="btn btn-secondary" id="btn-switch-auth" style="height:34px;font-size:12.5px;padding:0 12px;">
+        <button type="button" class="btn btn-secondary" id="btn-switch-auth" style="min-height:2.1rem;font-size:0.8rem;padding:0.35rem 0.75rem;">
           ${auth.email ? 'Switch' : 'Sign In'}
         </button>
       </div>
@@ -2305,10 +2307,10 @@ function renderSettings(headerEl, mainEl) {
         realAdmin
           ? `<div style="border-top:1px solid var(--border-subtle);padding-top:10px;">
                <div class="field-label" style="margin-bottom:8px;">Admin View Mode (Test Customer Experience)</div>
-               <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
-                 <button type="button" class="btn ${!auth.previewAsRole ? 'btn-gradient' : 'btn-secondary'}" data-preview-role="" style="height:34px;font-size:12px;padding:0 8px;">Admin</button>
-                 <button type="button" class="btn ${auth.previewAsRole === 'free' ? 'btn-gradient' : 'btn-secondary'}" data-preview-role="free" style="height:34px;font-size:12px;padding:0 8px;">Free User</button>
-                 <button type="button" class="btn ${auth.previewAsRole === 'pro' ? 'btn-gradient' : 'btn-secondary'}" data-preview-role="pro" style="height:34px;font-size:12px;padding:0 8px;">Pro User</button>
+               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:6px;">
+                 <button type="button" class="btn ${!auth.previewAsRole ? 'btn-gradient' : 'btn-secondary'}" data-preview-role="" style="min-height:2.1rem;font-size:0.78rem;padding:0.3rem 0.5rem;">Admin</button>
+                 <button type="button" class="btn ${auth.previewAsRole === 'free' ? 'btn-gradient' : 'btn-secondary'}" data-preview-role="free" style="min-height:2.1rem;font-size:0.78rem;padding:0.3rem 0.5rem;">Free User</button>
+                 <button type="button" class="btn ${auth.previewAsRole === 'pro' ? 'btn-gradient' : 'btn-secondary'}" data-preview-role="pro" style="min-height:2.1rem;font-size:0.78rem;padding:0.3rem 0.5rem;">Pro User</button>
                </div>
              </div>`
           : ''
@@ -2365,26 +2367,41 @@ function renderSettings(headerEl, mainEl) {
     : '';
 
   // Admin-ONLY API Control Room — NEVER rendered for standard users!
+  const nativeAndroid = isNativeAndroidApp();
+  const keyReady = hasConfiguredKey(aiml);
+  const keyBadgeText = nativeAndroid
+    ? aiml.apiKey?.trim()
+      ? `KEY: ${aiml.apiKey.slice(0, 4)}...${aiml.apiKey.slice(-4)}`
+      : 'KEY: NOT SET'
+    : `KEY: ${auth.keyPreview || (aiml.serverKeyReady ? 'SERVER .ENV' : 'NOT SET')}`;
+
   const adminApiRoomHtml = effectiveAdmin
     ? `
       <div class="settings-group-title">Admin API Control Room</div>
-      <div class="form-card" style="border-color:rgba(0,230,91,0.38);">
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <strong style="font-size:14.5px;">AIMLAPI Live Config (.env)</strong>
-          <span class="pro-badge">KEY: ${esc(auth.keyPreview || 'LOADED')}</span>
+      <div class="form-card" style="border-color:${keyReady ? 'rgba(0,230,91,0.38)' : 'var(--status-away)'};">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+          <strong style="font-size:0.92rem;">${nativeAndroid ? 'AIMLAPI Device Config (Android)' : 'AIMLAPI Live Config (.env)'}</strong>
+          <span class="${keyReady ? 'pro-badge' : 'ai-tag'}" style="${keyReady ? '' : 'background:rgba(237,135,40,0.18);color:var(--status-away);'}">${esc(keyBadgeText)}</span>
         </div>
+        ${
+          nativeAndroid && !keyReady
+            ? `<div style="padding:8px 10px;border-radius:10px;background:rgba(237,135,40,0.14);border:1px solid var(--status-away);font-size:0.78rem;line-height:1.38;">
+                 Paste your AIMLAPI key below and tap <strong>Save on Device</strong> to activate live chat &amp; Qwen Image 3 generation on this phone.
+               </div>`
+            : ''
+        }
         <div>
           <label class="field-label" for="api-base">Base URL</label>
           <input id="api-base" class="field-input" value="${esc(aiml.baseUrl)}" placeholder="https://api.aimlapi.com/v1" />
         </div>
         <div>
-          <label class="field-label" for="api-key">Replace API Key (leave blank to keep current .env key)</label>
-          <input id="api-key" type="password" class="field-input" value="" placeholder="Enter new AIMLAPI key to rotate on the fly..." autocomplete="off" />
+          <label class="field-label" for="api-key">${nativeAndroid ? 'AIMLAPI Key (saved privately on this device)' : 'Replace API Key (leave blank to keep current .env key)'}</label>
+          <input id="api-key" type="password" class="field-input" value="" placeholder="${keyReady ? 'Saved — enter new key to replace...' : 'Paste your AIMLAPI key here...'}" autocomplete="off" />
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div class="form-grid-2">
           <div>
             <label class="field-label" for="api-chat-model">Chat Model</label>
-            <input id="api-chat-model" class="field-input" list="aiml-models-list" value="${esc(aiml.chatModel)}" placeholder="gpt-4o-mini" />
+            <input id="api-chat-model" class="field-input" list="aiml-models-list" value="${esc(aiml.chatModel)}" placeholder="aimlapi/deepseek-v4.1-flash-1214-uncensored" />
           </div>
           <div>
             <label class="field-label" for="api-img-model">Image Model</label>
@@ -2393,12 +2410,12 @@ function renderSettings(headerEl, mainEl) {
         </div>
         <datalist id="aiml-models-list">
           ${[
+            'aimlapi/deepseek-v4.1-flash-1214-uncensored',
             'aimlapi/qwen-image-3-uncensored',
             'aimlapi/seedream-5.5-uncensored',
             'gpt-4o-mini',
             'gpt-4o',
             'claude-3-5-sonnet-20241022',
-            'flux/schnell',
             ...nav.discoveredModels,
           ]
             .filter((v, i, a) => a.indexOf(v) === i)
@@ -2406,7 +2423,7 @@ function renderSettings(headerEl, mainEl) {
             .join('')}
         </datalist>
         <div style="display:flex;gap:10px;">
-          <button type="button" class="btn btn-gradient btn-full" id="btn-save-api">Save Live to Server</button>
+          <button type="button" class="btn btn-gradient btn-full" id="btn-save-api">${nativeAndroid ? 'Save on Device' : 'Save Live to Server'}</button>
           <button type="button" class="btn btn-secondary" id="btn-test-api">Test</button>
         </div>
       </div>
@@ -2433,7 +2450,24 @@ function renderSettings(headerEl, mainEl) {
             <option value="light" ${theme === 'light' ? 'selected' : ''}>Warm Pearl Light</option>
           </select>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div>
+          <label class="field-label">Text &amp; UI Scale (Zoom In / Out)</label>
+          <div class="scale-pill-row">
+            ${[
+              { val: 0.85, label: 'Small' },
+              { val: 0.92, label: 'Compact' },
+              { val: 1, label: 'Auto' },
+              { val: 1.1, label: 'Large' },
+              { val: 1.2, label: 'XL' },
+            ]
+              .map(
+                (opt) =>
+                  `<button type="button" class="scale-pill ${Math.abs((Number(settings.uiScale) || 1) - opt.val) < 0.02 ? 'active' : ''}" data-ui-scale="${opt.val}">${opt.label}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="form-grid-2">
           <div>
             <label class="field-label" for="set-chat-mode">Default Chat Mode</label>
             <select id="set-chat-mode" class="field-select">
@@ -2560,20 +2594,28 @@ function renderSettings(headerEl, mainEl) {
 
   mainEl.querySelector('#btn-test-api')?.addEventListener('click', async () => {
     const cfg = readApiFields();
-    showToast('Testing live AIMLAPI connection...');
+    showToast('Testing live AIMLAPI LLM connection...');
     try {
       const res = await testAimlConnection({ ...store.state.aiml, ...cfg });
       nav.discoveredModels = res.sampleModels;
-      showToast(`Connected! ${res.count} models available.`);
+      showToast(`Connected! ${res.model} replied: "${res.reply.slice(0, 32)}"`, 4000);
       renderApp();
     } catch (err) {
-      showToast(err.message, 4000);
+      showToast(err.message, 5000);
     }
   });
 
   mainEl.querySelector('#set-theme')?.addEventListener('change', (e) => {
     store.update((s) => (s.theme = e.target.value));
     applyTheme();
+  });
+  mainEl.querySelectorAll('[data-ui-scale]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const val = Number(btn.dataset.uiScale) || 1;
+      store.update((s) => (s.settings.uiScale = val));
+      applyTheme();
+      renderApp();
+    });
   });
   mainEl.querySelector('#set-chat-mode')?.addEventListener('change', (e) => {
     store.update((s) => (s.settings.chatMode = e.target.value));

@@ -25,6 +25,9 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.webkit.WebViewAssetLoader;
 
 import org.json.JSONObject;
@@ -37,6 +40,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -47,6 +51,7 @@ public class MainActivity extends AppCompatActivity {
 
     private WebView webView;
     private final ExecutorService networkExecutor = Executors.newCachedThreadPool();
+    private final ConcurrentHashMap<String, String> responseStore = new ConcurrentHashMap<>();
 
     private PermissionRequest pendingWebPermission;
     private ValueCallback<Uri[]> pendingFileChooserCallback;
@@ -88,9 +93,30 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        android.widget.FrameLayout rootContainer = new android.widget.FrameLayout(this);
+        rootContainer.setBackgroundColor(Color.parseColor("#070A08"));
+
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#070A08"));
-        setContentView(webView);
+        rootContainer.addView(
+                webView,
+                new android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                )
+        );
+        setContentView(rootContainer);
+
+        // Apply system bar, camera cutout, and keyboard insets cleanly so UI never overlaps on Android 15-17
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer, (view, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+                            | WindowInsetsCompat.Type.displayCutout()
+                            | WindowInsetsCompat.Type.ime()
+            );
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
 
         WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
@@ -105,7 +131,14 @@ public class MainActivity extends AppCompatActivity {
         settings.setAllowContentAccess(true);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
-        settings.setSupportZoom(false);
+        // Enable smooth pinch-to-zoom without ugly overlay buttons
+        settings.setSupportZoom(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
+        // Clamp Android OS font scaling safely so huge system fonts never cause overlapping layouts
+        float osScale = getResources().getConfiguration().fontScale;
+        int clampedZoom = Math.round(Math.max(85f, Math.min(115f, osScale * 100f)));
+        settings.setTextZoom(clampedZoom);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 
         webView.addJavascriptInterface(new NativeBridge(), "DragonfliesNative");
@@ -232,6 +265,12 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public String takeResponse(String requestId) {
+            String val = responseStore.remove(requestId);
+            return val != null ? val : "";
+        }
+
+        @JavascriptInterface
         public void fetchJson(String requestId, String urlStr, String method, String headersJson, String body) {
             networkExecutor.execute(() -> {
                 JSONObject result = new JSONObject();
@@ -242,7 +281,10 @@ public class MainActivity extends AppCompatActivity {
                     conn.setRequestMethod(method == null || method.isEmpty() ? "POST" : method);
                     conn.setConnectTimeout(25000);
                     conn.setReadTimeout(120000);
+                    conn.setInstanceFollowRedirects(true);
                     conn.setDoInput(true);
+                    conn.setRequestProperty("User-Agent", "DragonfliesAI/1.0 (Android)");
+                    conn.setRequestProperty("Accept", "application/json");
 
                     if (headersJson != null && !headersJson.isEmpty()) {
                         JSONObject hdrs = new JSONObject(headersJson);
@@ -256,6 +298,7 @@ public class MainActivity extends AppCompatActivity {
                     if (body != null && !body.isEmpty() && !"GET".equalsIgnoreCase(conn.getRequestMethod())) {
                         conn.setDoOutput(true);
                         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                        conn.setFixedLengthStreamingMode(bytes.length);
                         try (OutputStream os = conn.getOutputStream()) {
                             os.write(bytes);
                         }
@@ -281,10 +324,11 @@ public class MainActivity extends AppCompatActivity {
                     result.put("status", status);
                     result.put("text", sb.toString().trim());
                 } catch (Exception ex) {
+                    android.util.Log.e("DragonfliesAI", "Native HTTP error for " + urlStr, ex);
                     try {
                         result.put("ok", false);
                         result.put("status", 0);
-                        result.put("error", ex.getMessage() != null ? ex.getMessage() : "Native HTTP error");
+                        result.put("error", ex.getClass().getSimpleName() + ": " + (ex.getMessage() != null ? ex.getMessage() : "Native HTTP error"));
                         result.put("text", "");
                     } catch (Exception ignored) {
                     }
@@ -292,12 +336,13 @@ public class MainActivity extends AppCompatActivity {
                     if (conn != null) conn.disconnect();
                 }
 
-                String payloadJson = JSONObject.quote(result.toString());
+                // Store payload in memory and pass only tiny requestId via evaluateJavascript (avoids IPC size limits!)
+                responseStore.put(requestId, result.toString());
                 String safeId = JSONObject.quote(requestId);
                 runOnUiThread(() -> {
                     if (webView != null) {
                         webView.evaluateJavascript(
-                                "window.__dfNativeFetchResolve && window.__dfNativeFetchResolve(" + safeId + "," + payloadJson + ");",
+                                "window.__dfNativeFetchReady && window.__dfNativeFetchReady(" + safeId + ");",
                                 null
                         );
                     }
