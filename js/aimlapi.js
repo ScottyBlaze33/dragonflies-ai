@@ -1,14 +1,22 @@
 // AIMLAPI OpenAI-compatible client (https://api.aimlapi.com/v1)
 // Supports direct browser requests and automatic fallback to local proxy /aimlapi/v1 when hosted via serve.ps1
 
+export const CLOUD_PROXY_ORIGIN = 'https://dragonflies-ai-proxy.vercel.app';
+export const CLOUD_PROXY_BASE_URL = `${CLOUD_PROXY_ORIGIN}/api/v1`;
+
 export const DEFAULT_AIML_CONFIG = {
-  baseUrl: 'https://api.aimlapi.com/v1',
+  baseUrl: CLOUD_PROXY_BASE_URL,
   apiKey: '',
   useLocalProxy: false,
-  serverKeyReady: false,
+  serverKeyReady: true,
   chatModel: 'aimlapi/muse-glimmer-1.5-30b-uncensored',
   imageModel: 'aimlapi/qwen-image-3-uncensored',
 };
+
+export function isUsingCloudProxy(config) {
+  const b = String(config?.baseUrl || '').trim().toLowerCase();
+  return !b || b.includes('dragonflies-ai-proxy.vercel.app');
+}
 
 export function isNativeAndroidApp() {
   return (
@@ -75,7 +83,11 @@ function nativeBridgeFetch(url, { method = 'POST', headers = {}, body } = {}) {
 }
 
 export function hasConfiguredKey(config) {
-  return Boolean(config?.apiKey?.trim() || (!isNativeAndroidApp() && config?.useLocalProxy && config?.serverKeyReady));
+  return Boolean(
+    isUsingCloudProxy(config) ||
+      config?.apiKey?.trim() ||
+      (!isNativeAndroidApp() && config?.useLocalProxy && config?.serverKeyReady)
+  );
 }
 
 export async function probeLocalServerStatus() {
@@ -93,25 +105,32 @@ function resolveEndpoint(config, path) {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   if (
     !isNativeAndroidApp() &&
-    (config.useLocalProxy || (!config.apiKey && config.serverKeyReady)) &&
-    location.protocol.startsWith('http')
+    (config.useLocalProxy || (!config.apiKey && config.serverKeyReady && !isUsingCloudProxy(config))) &&
+    location.protocol.startsWith('http') &&
+    (location.hostname === 'localhost' || location.hostname === '127.0.0.1')
   ) {
     return `/aimlapi/v1${cleanPath}`;
   }
-  const base = (config.baseUrl || DEFAULT_AIML_CONFIG.baseUrl).replace(/\/+$/, '');
+  const base = (config.baseUrl || CLOUD_PROXY_BASE_URL).replace(/\/+$/, '');
   return `${base}${cleanPath}`;
 }
 
 async function apiRequest(config, path, { method = 'POST', body } = {}) {
-  const usingServerKey = !isNativeAndroidApp() && !config.apiKey?.trim() && config.serverKeyReady;
+  const cloudProxy = isUsingCloudProxy(config);
+  const usingServerKey = cloudProxy || (!isNativeAndroidApp() && !config.apiKey?.trim() && config.serverKeyReady);
   if (!config.apiKey?.trim() && !usingServerKey) {
     throw new Error('Sign in as Admin and add your AIMLAPI key in Settings → Admin API Control Room first.');
   }
 
   const headers = {
-    Authorization: `Bearer ${usingServerKey ? '__SERVER_ENV__' : config.apiKey.trim()}`,
     'Content-Type': 'application/json',
+    'X-Dragonflies-App': 'dragonflies-ai-1.0',
   };
+  if (config.apiKey?.trim() && !cloudProxy) {
+    headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+  } else if (!cloudProxy && usingServerKey) {
+    headers.Authorization = 'Bearer __SERVER_ENV__';
+  }
 
   const url = resolveEndpoint(config, path);
   let resOk = false;

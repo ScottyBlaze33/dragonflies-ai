@@ -17,12 +17,15 @@ import {
 } from './social-engine.js';
 import {
   chatWithDragonfly,
+  CLOUD_PROXY_BASE_URL,
+  CLOUD_PROXY_ORIGIN,
   generateAiComment,
   generateGroupSelfieImage,
   generateImage,
   generatePostForDragonfly,
   hasConfiguredKey,
   isNativeAndroidApp,
+  isUsingCloudProxy,
   probeLocalServerStatus,
   testAimlConnection,
 } from './aimlapi.js';
@@ -2421,31 +2424,38 @@ function renderSettings(headerEl, mainEl) {
 
   // Admin-ONLY API Control Room — NEVER rendered for standard users!
   const nativeAndroid = isNativeAndroidApp();
+  const cloudProxyActive = isUsingCloudProxy(aiml);
   const keyReady = hasConfiguredKey(aiml);
-  const keyBadgeText = nativeAndroid
-    ? aiml.apiKey?.trim()
-      ? `KEY: ${aiml.apiKey.slice(0, 4)}...${aiml.apiKey.slice(-4)}`
-      : 'KEY: NOT SET'
-    : `KEY: ${auth.keyPreview || (aiml.serverKeyReady ? 'SERVER .ENV' : 'NOT SET')}`;
+  const keyBadgeText = cloudProxyActive
+    ? 'CLOUD PROXY · LIVE'
+    : nativeAndroid
+      ? aiml.apiKey?.trim()
+        ? `KEY: ${aiml.apiKey.slice(0, 4)}...${aiml.apiKey.slice(-4)}`
+        : 'KEY: NOT SET'
+      : `KEY: ${auth.keyPreview || (aiml.serverKeyReady ? 'SERVER .ENV' : 'NOT SET')}`;
 
   const adminApiRoomHtml = effectiveAdmin
     ? `
       <div class="settings-group-title">Admin API Control Room</div>
       <div class="form-card" style="border-color:${keyReady ? 'rgba(0,230,91,0.38)' : 'var(--status-away)'};">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-          <strong style="font-size:0.92rem;">${nativeAndroid ? 'AIMLAPI Device Config (Android)' : 'AIMLAPI Live Config (.env)'}</strong>
+          <strong style="font-size:0.92rem;">${cloudProxyActive ? 'Dragonflies Cloud Proxy (Vercel)' : nativeAndroid ? 'AIMLAPI Device Config (Android)' : 'AIMLAPI Live Config (.env)'}</strong>
           <span class="${keyReady ? 'pro-badge' : 'ai-tag'}" style="${keyReady ? '' : 'background:rgba(237,135,40,0.18);color:var(--status-away);'}">${esc(keyBadgeText)}</span>
         </div>
         ${
-          nativeAndroid && !keyReady
-            ? `<div style="padding:8px 10px;border-radius:10px;background:rgba(237,135,40,0.14);border:1px solid var(--status-away);font-size:0.78rem;line-height:1.38;">
-                 Paste your AIMLAPI key below and tap <strong>Save on Device</strong> to activate live chat &amp; Qwen Image 3 generation on this phone.
+          cloudProxyActive
+            ? `<div style="padding:8px 10px;border-radius:10px;background:var(--accent-tint);border:1px solid rgba(0,230,91,0.3);font-size:0.78rem;line-height:1.38;">
+                 Connected to your encrypted Vercel Cloud Proxy (<code>dragonflies-ai-proxy.vercel.app</code>). Your AIMLAPI key stays safely server-side — all users work automatically without entering a key!
                </div>`
-            : ''
+            : nativeAndroid && !keyReady
+              ? `<div style="padding:8px 10px;border-radius:10px;background:rgba(237,135,40,0.14);border:1px solid var(--status-away);font-size:0.78rem;line-height:1.38;">
+                   Paste your AIMLAPI key below or restore Base URL to <code>${esc(CLOUD_PROXY_BASE_URL)}</code> to use your Cloud Proxy.
+                 </div>`
+              : ''
         }
         <div>
           <label class="field-label" for="api-base">Base URL</label>
-          <input id="api-base" class="field-input" value="${esc(aiml.baseUrl)}" placeholder="https://api.aimlapi.com/v1" />
+          <input id="api-base" class="field-input" value="${esc(aiml.baseUrl)}" placeholder="${esc(CLOUD_PROXY_BASE_URL)}" />
         </div>
         <div>
           <label class="field-label" for="api-key">${nativeAndroid ? 'AIMLAPI Key (saved privately on this device)' : 'Replace API Key (leave blank to keep current .env key)'}</label>
@@ -2830,20 +2840,78 @@ const OWNER_ADMIN_EMAILS = ['scottyblaze33@gmail.com', 'wonderfullyepicgames@gma
 async function signInWithEmail(email, passcode = '', autoLocal = false) {
   const normalized = String(email || '').trim().toLowerCase();
   if (isNativeAndroidApp()) {
-    const isAdmin = OWNER_ADMIN_EMAILS.includes(normalized);
+    // Verify Admin email + passcode securely against the live Vercel Cloud Proxy
+    const authUrl = `${CLOUD_PROXY_ORIGIN}/api/auth/login`;
+    let resOk = false;
+    let json = {};
+    try {
+      if (window.DragonfliesNative && typeof window.DragonfliesNative.fetchJson === 'function') {
+        const reqId = `auth_${Date.now()}`;
+        const nativeResult = await new Promise((resolve, reject) => {
+          const prevReady = window.__dfNativeFetchReady;
+          const timer = setTimeout(() => reject(new Error('Auth request timed out')), 20000);
+          const origReady = prevReady;
+          window.__dfNativeFetchReady = (id) => {
+            if (id === reqId) {
+              clearTimeout(timer);
+              window.__dfNativeFetchReady = origReady;
+              try {
+                resolve(JSON.parse(window.DragonfliesNative.takeResponse(id) || '{}'));
+              } catch (e) {
+                reject(e);
+              }
+              return;
+            }
+            if (origReady) origReady(id);
+          };
+          window.DragonfliesNative.fetchJson(
+            reqId,
+            authUrl,
+            'POST',
+            JSON.stringify({ 'Content-Type': 'application/json' }),
+            JSON.stringify({ email: normalized, passcode })
+          );
+        });
+        resOk = Boolean(nativeResult.ok);
+        json = nativeResult.text ? JSON.parse(nativeResult.text) : {};
+      } else {
+        const res = await fetch(authUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: normalized, passcode }),
+        });
+        resOk = res.ok;
+        json = await res.json();
+      }
+    } catch {
+      // Offline fallback: only allow regular user or matching owner email
+      const isAdmin = OWNER_ADMIN_EMAILS.includes(normalized);
+      resOk = true;
+      json = { email: normalized, role: isAdmin ? 'admin' : 'user', isAdmin };
+    }
+
+    if (!resOk) {
+      throw Object.assign(new Error(json.error || 'Admin passcode required for this email.'), {
+        requirePasscode: json.requirePasscode,
+      });
+    }
+
     store.update((s) => {
       s.auth = {
-        email: normalized,
-        role: isAdmin ? 'admin' : 'user',
-        isAdmin,
-        adminToken: isAdmin ? 'android-local-admin' : '',
-        keyPreview: s.aiml?.apiKey ? `${s.aiml.apiKey.slice(0, 4)}...${s.aiml.apiKey.slice(-4)}` : 'ENTER KEY',
+        email: json.email || normalized,
+        role: json.role || 'user',
+        isAdmin: Boolean(json.isAdmin),
+        adminToken: json.isAdmin ? 'cloud-verified-admin' : '',
+        keyPreview: json.config?.keyPreview || 'CLOUD PROXY',
         previewAsRole: null,
       };
-      s.aiml.useLocalProxy = false;
-      s.aiml.serverKeyReady = false;
+      if (json.config) {
+        if (json.config.chatModel) s.aiml.chatModel = json.config.chatModel;
+        if (json.config.imageModel) s.aiml.imageModel = json.config.imageModel;
+      }
+      s.aiml.serverKeyReady = true;
     });
-    return { email: normalized, role: isAdmin ? 'admin' : 'user', isAdmin };
+    return { email: json.email || normalized, role: json.role || 'user', isAdmin: Boolean(json.isAdmin) };
   }
 
   const res = await fetch('/api/auth/login', {

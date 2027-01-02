@@ -453,6 +453,14 @@ function mergeWithDefaults(parsed) {
   ) {
     merged.aiml.chatModel = DEFAULT_AIML_CONFIG.chatModel;
   }
+  // Auto-upgrade devices that had empty local apiKey + raw api.aimlapi.com to the live Dragonflies Cloud Proxy
+  if (
+    !merged.aiml.apiKey &&
+    (!merged.aiml.baseUrl || merged.aiml.baseUrl === 'https://api.aimlapi.com/v1')
+  ) {
+    merged.aiml.baseUrl = DEFAULT_AIML_CONFIG.baseUrl;
+    merged.aiml.serverKeyReady = true;
+  }
   // Ensure new starter community Dragonflies & starter seed images are backfilled cleanly
   const seedDfById = new Map(INITIAL_STATE.dragonflies.map((d) => [d.id, d]));
   const existingIds = new Set((merged.dragonflies || []).map((d) => d.id));
