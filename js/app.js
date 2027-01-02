@@ -80,6 +80,9 @@ function goRoot(route) {
         s.aiml.serverKeyReady = true;
         s.aiml.useLocalProxy = true;
         if (!s.aiml.baseUrl) s.aiml.baseUrl = status.baseUrl || 'https://api.aimlapi.com/v1';
+        if (!s.aiml.chatModel || s.aiml.chatModel === 'gpt-4o-mini' || s.aiml.chatModel === 'aimlapi/deepseek-v4.1-flash-1214-uncensored') {
+          s.aiml.chatModel = status.chatModel || 'aimlapi/muse-glimmer-1.5-30b-uncensored';
+        }
         if (!s.aiml.imageModel || s.aiml.imageModel === 'flux/schnell' || s.aiml.imageModel === 'aimlapi/seedream-5.5-uncensored') {
           s.aiml.imageModel = status.imageModel || 'aimlapi/qwen-image-3-uncensored';
         }
@@ -120,6 +123,9 @@ function pushRoute(route) {
         s.aiml.serverKeyReady = true;
         s.aiml.useLocalProxy = true;
         if (!s.aiml.baseUrl) s.aiml.baseUrl = status.baseUrl || 'https://api.aimlapi.com/v1';
+        if (!s.aiml.chatModel || s.aiml.chatModel === 'gpt-4o-mini' || s.aiml.chatModel === 'aimlapi/deepseek-v4.1-flash-1214-uncensored') {
+          s.aiml.chatModel = status.chatModel || 'aimlapi/muse-glimmer-1.5-30b-uncensored';
+        }
         if (!s.aiml.imageModel || s.aiml.imageModel === 'flux/schnell' || s.aiml.imageModel === 'aimlapi/seedream-5.5-uncensored') {
           s.aiml.imageModel = status.imageModel || 'aimlapi/qwen-image-3-uncensored';
         }
@@ -460,6 +466,9 @@ function toggleLike(postId, forceLike = false) {
         s.aiml.serverKeyReady = true;
         s.aiml.useLocalProxy = true;
         if (!s.aiml.baseUrl) s.aiml.baseUrl = status.baseUrl || 'https://api.aimlapi.com/v1';
+        if (!s.aiml.chatModel || s.aiml.chatModel === 'gpt-4o-mini' || s.aiml.chatModel === 'aimlapi/deepseek-v4.1-flash-1214-uncensored') {
+          s.aiml.chatModel = status.chatModel || 'aimlapi/muse-glimmer-1.5-30b-uncensored';
+        }
         if (!s.aiml.imageModel || s.aiml.imageModel === 'flux/schnell' || s.aiml.imageModel === 'aimlapi/seedream-5.5-uncensored') {
           s.aiml.imageModel = status.imageModel || 'aimlapi/qwen-image-3-uncensored';
         }
@@ -2401,7 +2410,7 @@ function renderSettings(headerEl, mainEl) {
         <div class="form-grid-2">
           <div>
             <label class="field-label" for="api-chat-model">Chat Model</label>
-            <input id="api-chat-model" class="field-input" list="aiml-models-list" value="${esc(aiml.chatModel)}" placeholder="aimlapi/deepseek-v4.1-flash-1214-uncensored" />
+            <input id="api-chat-model" class="field-input" list="aiml-models-list" value="${esc(aiml.chatModel)}" placeholder="aimlapi/muse-glimmer-1.5-30b-uncensored" />
           </div>
           <div>
             <label class="field-label" for="api-img-model">Image Model</label>
@@ -2410,6 +2419,7 @@ function renderSettings(headerEl, mainEl) {
         </div>
         <datalist id="aiml-models-list">
           ${[
+            'aimlapi/muse-glimmer-1.5-30b-uncensored',
             'aimlapi/deepseek-v4.1-flash-1214-uncensored',
             'aimlapi/qwen-image-3-uncensored',
             'aimlapi/seedream-5.5-uncensored',
@@ -3150,6 +3160,9 @@ function bootstrap() {
         s.aiml.serverKeyReady = true;
         s.aiml.useLocalProxy = true;
         if (!s.aiml.baseUrl) s.aiml.baseUrl = status.baseUrl || 'https://api.aimlapi.com/v1';
+        if (!s.aiml.chatModel || s.aiml.chatModel === 'gpt-4o-mini' || s.aiml.chatModel === 'aimlapi/deepseek-v4.1-flash-1214-uncensored') {
+          s.aiml.chatModel = status.chatModel || 'aimlapi/muse-glimmer-1.5-30b-uncensored';
+        }
         if (!s.aiml.imageModel || s.aiml.imageModel === 'flux/schnell' || s.aiml.imageModel === 'aimlapi/seedream-5.5-uncensored') {
           s.aiml.imageModel = status.imageModel || 'aimlapi/qwen-image-3-uncensored';
         }

@@ -1,0 +1,20 @@
+name = "dragonflies-ai-proxy"
+main = "src/index.js"
+compatibility_date = "2026-12-31"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
+[vars]
+AIMLAPI_BASE_URL = "https://api.aimlapi.com/v1"
+AIMLAPI_CHAT_MODEL = "aimlapi/muse-glimmer-1.5-30b-uncensored"
+AIMLAPI_IMAGE_MODEL = "aimlapi/qwen-image-3-uncensored"
+ADMIN_EMAILS = "Scottyblaze33@gmail.com,WonderfullyEpicGames@gmail.com"
+SUPPORT_EMAIL = "WonderfullyEpicGames@gmail.com"
+
+# Store sensitive values as encrypted Cloudflare Secrets (never in wrangler.toml):
+#   AIMLAPI_API_KEY
+#   ADMIN_PASSCODE

@@ -6,7 +6,7 @@ export const DEFAULT_AIML_CONFIG = {
   apiKey: '',
   useLocalProxy: false,
   serverKeyReady: false,
-  chatModel: 'aimlapi/deepseek-v4.1-flash-1214-uncensored',
+  chatModel: 'aimlapi/muse-glimmer-1.5-30b-uncensored',
   imageModel: 'aimlapi/qwen-image-3-uncensored',
 };
 
@@ -171,16 +171,16 @@ export async function testAimlConnection(config) {
   const data = await apiRequest(config, '/chat/completions', {
     body: {
       model,
-      max_tokens: 40,
-      messages: [{ role: 'user', content: 'Reply with OK.' }],
+      messages: [{ role: 'user', content: 'Reply with only the single word: READY' }],
     },
   });
-  const reply = extractAssistantText(data) || 'OK';
+  const reply = extractAssistantText(data) || 'READY';
   return {
     ok: true,
     model: data?.model || model,
     reply,
     sampleModels: [
+      'aimlapi/muse-glimmer-1.5-30b-uncensored',
       'aimlapi/deepseek-v4.1-flash-1214-uncensored',
       'aimlapi/qwen-image-3-uncensored',
       'gpt-4o-mini',
@@ -206,7 +206,7 @@ Return ONLY valid JSON (no markdown fences) with these exact keys:
 
   const data = await apiRequest(config, '/chat/completions', {
     body: {
-      model: config.chatModel || 'gpt-4o-mini',
+      model: config.chatModel || DEFAULT_AIML_CONFIG.chatModel,
       temperature: 0.85,
       messages: [
         { role: 'system', content: sys },
@@ -286,7 +286,7 @@ Style rules: ${modeHint} ${lengthHint} Stay completely in character.`;
 
   const data = await apiRequest(config, '/chat/completions', {
     body: {
-      model: config.chatModel || 'gpt-4o-mini',
+      model: config.chatModel || DEFAULT_AIML_CONFIG.chatModel,
       temperature: 0.9,
       messages: [{ role: 'system', content: systemPrompt }, ...chatHistory],
     },
@@ -333,7 +333,7 @@ Return ONLY valid JSON (no markdown fences):
 
   const data = await apiRequest(config, '/chat/completions', {
     body: {
-      model: config.chatModel || 'gpt-4o-mini',
+      model: config.chatModel || DEFAULT_AIML_CONFIG.chatModel,
       temperature: 0.92,
       messages: [
         { role: 'system', content: sys },
@@ -361,7 +361,7 @@ export async function generateAiComment(config, persona, post, matchContext = nu
 
   const data = await apiRequest(config, '/chat/completions', {
     body: {
-      model: config.chatModel || 'gpt-4o-mini',
+      model: config.chatModel || DEFAULT_AIML_CONFIG.chatModel,
       temperature: 0.9,
       messages: [
         {

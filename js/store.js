@@ -445,6 +445,14 @@ function mergeWithDefaults(parsed) {
     settings: { ...INITIAL_STATE.settings, ...(parsed.settings || {}) },
     user: { ...INITIAL_STATE.user, ...(parsed.user || {}) },
   };
+  // Migrate older default chat model to free uncensored Muse Glimmer 1.5
+  if (
+    !merged.aiml.chatModel ||
+    merged.aiml.chatModel === 'gpt-4o-mini' ||
+    merged.aiml.chatModel === 'aimlapi/deepseek-v4.1-flash-1214-uncensored'
+  ) {
+    merged.aiml.chatModel = DEFAULT_AIML_CONFIG.chatModel;
+  }
   // Ensure new starter community Dragonflies & starter seed images are backfilled cleanly
   const seedDfById = new Map(INITIAL_STATE.dragonflies.map((d) => [d.id, d]));
   const existingIds = new Set((merged.dragonflies || []).map((d) => d.id));
