@@ -213,8 +213,8 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
       isNsfw: mod.isPrivate,
       visibility: mod.isPrivate ? 'private' : 'public',
       offlineOnly: mod.isPrivate,
-      status: mod.isPrivate ? 'offline' : 'online',
-      location: draft.location.trim() || (mod.isPrivate ? 'Private Offline Space' : 'Dragonflies World'),
+      status: 'online',
+      location: draft.location.trim() || (mod.isPrivate ? 'Personal Space' : 'Dragonflies World'),
       artStyle: draft.artStyle,
       category: resolvedCategory,
       bio: draft.bio.trim() || draft.concept.slice(0, 120),
@@ -230,7 +230,7 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
       memories: [{ id: `m-${Date.now()}`, title: mod.isPrivate ? 'Private' : 'Debut', gradient: styleObj.gradient, imageUrl: draft.selectedAvatar || '' }],
     };
 
-    // Private / NSFW characters stay strictly OFFLINE and CANNOT publish to the public feed
+    // Personal / NSFW characters stay live in your Chat List & Profile (LLM + Image Gen enabled) — only blocked from public publishing
     if (mod.isPrivate) {
       store.update((s) => {
         s.dragonflies.unshift(newPersona);
@@ -242,10 +242,10 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
             {
               id: `msg-${Date.now()}`,
               sender: 'them',
-              body: `Hey @${s.user.username} — I'm ${newPersona.name}. Because I'm a Private / Offline character, I stay strictly personal and won't be published online. Chat or generate private images with me anytime!`,
+              body: `Hey @${s.user.username} — I'm ${newPersona.name}. I'm your personal private Dragonfly (not published publicly). Chat with me live or generate private AI photos anytime right here or on my profile!`,
               createdAt: Date.now(),
               branches: [
-                `Hey @${s.user.username} — I'm ${newPersona.name}. Because I'm a Private / Offline character, I stay strictly personal and won't be published online. Chat or generate private images with me anytime!`,
+                `Hey @${s.user.username} — I'm ${newPersona.name}. I'm your personal private Dragonfly (not published publicly). Chat with me live or generate private AI photos anytime right here or on my profile!`,
               ],
               branchIndex: 0,
             },
@@ -254,7 +254,7 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
       });
 
       closeModal();
-      showToast(`${newPersona.name} created as a Private Offline character (not published publicly).`, 4000);
+      showToast(`${newPersona.name} added to your personal Chat List & Profile (not published publicly).`, 4000);
       if (typeof onCreated === 'function') onCreated(newPersona, null);
       return;
     }
@@ -391,7 +391,7 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
       bodyHtml = `
         <textarea id="wiz-concept" class="field-textarea" rows="6" placeholder="Describe your Dragonfly character here..." maxlength="400">${esc(draft.concept)}</textarea>
         <div id="wiz-nsfw-notice" style="margin-top:10px;${mod.lockedByKeyword ? '' : 'display:none;'}padding:11px 14px;border-radius:12px;background:rgba(237,135,40,0.14);border:1px solid var(--status-away);font-size:12.5px;line-height:1.4;">
-          <strong>Private / Offline Character Detected:</strong> Adult/NSFW characters are strictly personal and <strong>cannot be published online</strong> to the public feed.
+          <strong>Personal / Private Character Detected:</strong> Adult/NSFW characters get full live LLM chat &amp; AI image generation in your Chat List and Profile, but <strong>cannot be published publicly</strong>.
           ${!q.isPro ? `<div style="margin-top:4px;color:var(--text-secondary);">Free tier limit: ${q.privateAvatarsUsed}/${q.privateAvatarsLimit} Private character used (Pro = Unlimited).</div>` : ''}
         </div>
         <div style="flex:1;"></div>
@@ -467,7 +467,7 @@ export function openCreateWizard(onCreated, onRequireUpgrade) {
         </div>
         <div style="margin-bottom:12px;padding:11px 14px;border-radius:12px;background:${mod.isPrivate ? 'rgba(237,135,40,0.14)' : 'var(--accent-tint)'};border:1px solid ${mod.isPrivate ? 'var(--status-away)' : 'rgba(0,230,91,0.3)'};font-size:12.5px;line-height:1.4;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
-            <strong>${mod.isPrivate ? 'PRIVATE · Offline Only (Cannot Publish)' : 'PUBLIC · Online Feed Enabled'}</strong>
+            <strong>${mod.isPrivate ? 'PERSONAL · Private (Chat & Profile Only — Unpublished)' : 'PUBLIC · Online Feed Enabled'}</strong>
             ${
               mod.lockedByKeyword
                 ? '<span class="ai-tag" style="background:rgba(237,135,40,0.22);color:var(--status-away);">LOCKED OFFLINE</span>'

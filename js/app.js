@@ -1079,9 +1079,10 @@ function renderSearchBody(mainEl) {
   });
 
   if (q.length > 1) {
+    // Personal / Private characters (NSFW & uploaded photos) stay strictly unpublished from public Explore/Search
     const matchedProfiles = store.state.dragonflies.filter(
       (d) =>
-        (!isPrivateOfflinePersona(d) || d.isMine) &&
+        !isPrivateOfflinePersona(d) &&
         (d.name.toLowerCase().includes(q) ||
           d.username.toLowerCase().includes(q) ||
           d.bio.toLowerCase().includes(q))
@@ -1253,12 +1254,15 @@ function renderInbox(headerEl, mainEl) {
                 const last = conv.messages.at(-1);
                 return `
                 <button type="button" class="inbox-row" data-open-chat="${esc(persona.id)}">
-                  <div class="avatar-status-ring ${esc(persona.status)}">
+                  <div class="avatar-status-ring ${esc(isPrivateOfflinePersona(persona) ? 'online' : persona.status)}">
                     ${renderAvatar({ url: persona.avatarUrl, name: persona.name, size: 44, gradient: persona.accentGradient })}
                   </div>
                   <div class="inbox-body">
                     <div class="inbox-top">
-                      <span class="inbox-name">${esc(persona.name)}</span>
+                      <span class="inbox-name" style="display:inline-flex;align-items:center;gap:6px;">
+                        <span>${esc(persona.name)}</span>
+                        ${isPrivateOfflinePersona(persona) ? '<span class="ai-tag" style="background:rgba(237,135,40,0.18);color:var(--status-away);">PERSONAL</span>' : ''}
+                      </span>
                       <span class="inbox-time">
                         ${conv.unread > 0 ? '<span style="width:8px;height:8px;border-radius:99px;background:var(--accent-primary);display:inline-block;"></span>' : ''}
                         ${last ? timeAgo(last.createdAt) : ''}
@@ -1670,19 +1674,20 @@ function renderProfile(headerEl, mainEl, personaId) {
         name: persona.name,
         avatarUrl: persona.avatarUrl,
         gradient: persona.accentGradient,
-        subMeta: `${isPrivateOfflinePersona(persona) ? 'Private · Offline Only' : `By @${persona.creatorUsername}`} · ${persona.location}`,
+        subMeta: `${isPrivateOfflinePersona(persona) ? 'Personal · Private (Not Published)' : `By @${persona.creatorUsername}`} · ${persona.location}`,
         following: persona.followingCount,
         followers: persona.followersCount,
         likes: persona.likesCount,
         bio: persona.bio,
       };
 
+  const isPersonalPrivate = !isOwnerHuman && isPrivateOfflinePersona(persona);
   const isFollowing = !isOwnerHuman && store.state.user.followingIds.includes(persona.id);
-  const tabLabels = isOwnerHuman ? ['Dragonflies', 'Photos'] : ['Photos', 'Traits & Lore'];
+  const tabLabels = isOwnerHuman ? ['Dragonflies', 'Photos'] : [isPersonalPrivate ? 'Private Gallery' : 'Photos', 'Traits & Lore'];
   const activeTab = nav.profileTab % 2;
 
   const personaPosts = isOwnerHuman
-    ? store.state.posts.filter((p) => myDragonflies.some((d) => d.id === p.personaId))
+    ? store.state.posts.filter((p) => !p.isPrivate && myDragonflies.some((d) => d.id === p.personaId))
     : store.state.posts.filter((p) => p.personaId === persona.id);
 
   mainEl.innerHTML = `
@@ -1693,17 +1698,23 @@ function renderProfile(headerEl, mainEl, personaId) {
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <h2 class="profile-name" style="margin:0;">${esc(profileData.name)}</h2>
             ${!isOwnerHuman && persona.isClone ? '<span class="pro-badge">CLONE</span>' : ''}
-            ${!isOwnerHuman && isPrivateOfflinePersona(persona) ? '<span class="ai-tag" style="background:rgba(237,135,40,0.2);color:var(--status-away);">OFFLINE · PRIVATE</span>' : ''}
+            ${isPersonalPrivate ? '<span class="ai-tag" style="background:rgba(237,135,40,0.2);color:var(--status-away);">PERSONAL · PRIVATE</span>' : ''}
           </div>
           <div class="profile-meta-line">${esc(profileData.subMeta)}</div>
         </div>
       </div>
 
-      <div class="profile-stats">
-        <div><strong>${formatCount(profileData.following)}</strong> <span>Following</span></div>
-        <div><strong>${formatCount(profileData.followers)}</strong> <span>Followers</span></div>
-        <div><strong>${formatCount(profileData.likes)}</strong> <span>Likes</span></div>
-      </div>
+      ${
+        isPersonalPrivate
+          ? `<div style="margin-bottom:12px;padding:8px 11px;border-radius:11px;background:rgba(237,135,40,0.12);border:1px solid rgba(237,135,40,0.35);font-size:0.78rem;line-height:1.38;color:var(--text-secondary);">
+               <strong style="color:var(--status-away);">Personal Character:</strong> Live LLM chat &amp; AI image generation enabled in your Chat List &amp; Profile. Publishing to public feeds is disabled.
+             </div>`
+          : `<div class="profile-stats">
+               <div><strong>${formatCount(profileData.following)}</strong> <span>Following</span></div>
+               <div><strong>${formatCount(profileData.followers)}</strong> <span>Followers</span></div>
+               <div><strong>${formatCount(profileData.likes)}</strong> <span>Likes</span></div>
+             </div>`
+      }
 
       <p class="profile-bio">${formatRichText(profileData.bio)}</p>
 
@@ -1714,11 +1725,17 @@ function renderProfile(headerEl, mainEl, personaId) {
               <button type="button" class="btn btn-secondary btn-full" id="btn-edit-me">Edit profile</button>
               <button type="button" class="btn btn-gradient btn-full" id="btn-new-df">Create Dragonfly</button>
             `
-            : `
-              <button type="button" class="btn btn-gradient btn-full" id="btn-interact">${iconSvg('spark')} Interact</button>
-              <button type="button" class="btn ${isFollowing ? 'btn-secondary' : 'btn-primary'}" style="padding:0 16px;" id="btn-follow-df">${isFollowing ? 'Following' : 'Follow'}</button>
-              <button type="button" class="btn btn-secondary btn-square" id="btn-dm-df" aria-label="Message">${iconSvg('mail')}</button>
-            `
+            : isPersonalPrivate
+              ? `
+                <button type="button" class="btn btn-gradient btn-full" id="btn-dm-df">${iconSvg('comment')} Chat Live</button>
+                <button type="button" class="btn btn-secondary btn-full" id="btn-interact">${iconSvg('camera')} AI Photo</button>
+                <button type="button" class="btn btn-secondary btn-square" id="btn-gen-avatar-now" title="Generate New AI Portrait" aria-label="Generate New AI Portrait">${iconSvg('spark')}</button>
+              `
+              : `
+                <button type="button" class="btn btn-gradient btn-full" id="btn-interact">${iconSvg('spark')} Interact</button>
+                <button type="button" class="btn ${isFollowing ? 'btn-secondary' : 'btn-primary'}" style="padding:0 16px;" id="btn-follow-df">${isFollowing ? 'Following' : 'Follow'}</button>
+                <button type="button" class="btn btn-secondary btn-square" id="btn-dm-df" aria-label="Message">${iconSvg('mail')}</button>
+              `
         }
       </div>
     </div>
@@ -1776,6 +1793,33 @@ function renderProfile(headerEl, mainEl, personaId) {
   mainEl.querySelector('#btn-interact')?.addEventListener('click', () => {
     openInteractSheet(persona);
   });
+  mainEl.querySelector('#btn-gen-avatar-now')?.addEventListener('click', async () => {
+    if (!persona || !requireImageQuota()) return;
+    showToast(`Generating fresh AI portrait for ${persona.name}...`, 4000);
+    try {
+      const styleLabel = persona.artStyle || 'realistic';
+      const prompt = `Portrait of ${persona.name}, ${persona.appearance || persona.bio}, ${styleLabel} style, sharp focus, expressive lighting`;
+      const url = await generateImage(store.state.aiml, prompt, { size: '768x1024' });
+      store.recordImageGenerated();
+      store.update((s) => {
+        const target = s.dragonflies.find((d) => d.id === persona.id);
+        if (target) {
+          target.avatarUrl = url;
+          target.memories = target.memories || [];
+          target.memories.unshift({
+            id: `m-${Date.now()}`,
+            title: 'Portrait',
+            gradient: target.accentGradient,
+            imageUrl: url,
+          });
+        }
+      });
+      showToast(`${persona.name}'s profile portrait updated!`);
+      renderApp();
+    } catch (err) {
+      showToast(err.message, 4500);
+    }
+  });
 
   const body = mainEl.querySelector('#profile-tab-body');
   if (isOwnerHuman && activeTab === 0) {
@@ -1792,7 +1836,7 @@ function renderProfile(headerEl, mainEl, personaId) {
                   ${renderAvatar({ url: d.avatarUrl, name: d.name, size: 36, gradient: d.accentGradient })}
                   ${
                     isPrivateOfflinePersona(d)
-                      ? '<span class="ai-tag" style="background:rgba(0,0,0,0.65);color:#fbbf24;border:1px solid rgba(251,191,36,0.4);">OFFLINE</span>'
+                      ? '<span class="ai-tag" style="background:rgba(0,0,0,0.68);color:#fbbf24;border:1px solid rgba(251,191,36,0.4);">PERSONAL</span>'
                       : d.isClone
                         ? '<span class="pro-badge">CLONE</span>'
                         : '<span class="persona-status-dot"></span>'
@@ -1800,7 +1844,7 @@ function renderProfile(headerEl, mainEl, personaId) {
                 </div>
                 <div>
                   <div class="persona-card-name">${esc(d.name)}</div>
-                  <div class="persona-card-sub">${isPrivateOfflinePersona(d) ? 'Private · Offline' : `${count} post${count === 1 ? '' : 's'}`}</div>
+                  <div class="persona-card-sub">${isPrivateOfflinePersona(d) ? 'Personal · Chat & Gallery' : `${count} post${count === 1 ? '' : 's'}`}</div>
                 </div>
               </div>
             </button>
@@ -1868,16 +1912,16 @@ function openInteractSheet(persona) {
     const tagged = taggedId ? taggablePartners.find((d) => d.id === taggedId) : null;
     openSheet(
       `
-      <div style="padding:12px 20px;font-weight:700;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;">
-        <span>Interact with ${esc(persona.name)}</span>
-        ${isOffline ? '<span class="ai-tag" style="background:rgba(237,135,40,0.2);color:var(--status-away);">OFFLINE ONLY</span>' : ''}
+      <div style="padding:12px 20px;font-weight:700;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <span>${isOffline ? `Private Studio · ${esc(persona.name)}` : `Interact with ${esc(persona.name)}`}</span>
+        ${isOffline ? '<span class="ai-tag" style="background:rgba(237,135,40,0.2);color:var(--status-away);">PERSONAL · UNPUBLISHED</span>' : ''}
       </div>
       <div style="padding:14px 20px;border-bottom:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:10px;">
         <div>
-          <label class="field-label" for="interact-prompt">${isOffline ? 'Generate Private Offline Photo (Never Published Online)' : 'Direct a New Public AI Post (type @handle or pick below)'}</label>
+          <label class="field-label" for="interact-prompt">${isOffline ? 'Generate Private AI Photo (Saves to Personal Profile Only)' : 'Direct a New Public AI Post (type @handle or pick below)'}</label>
           <div style="display:flex;gap:8px;">
-            <input id="interact-prompt" class="field-input" value="${esc(draftPrompt)}" placeholder="${isOffline ? 'Describe a private scene (stays offline)...' : 'e.g. Rooftop coffee with @blaze_vanguard...'}" />
-            <button type="button" class="btn btn-gradient" id="btn-gen-post">${isOffline ? 'Save Private' : 'Post'}</button>
+            <input id="interact-prompt" class="field-input" value="${esc(draftPrompt)}" placeholder="${isOffline ? 'Describe any scene for your private gallery...' : 'e.g. Rooftop coffee with @blaze_vanguard...'}" />
+            <button type="button" class="btn btn-gradient" id="btn-gen-post">${isOffline ? 'Generate' : 'Post'}</button>
           </div>
         </div>
         ${
@@ -1910,7 +1954,7 @@ function openInteractSheet(persona) {
                </div>`
             : ''
         }
-        ${isOffline ? '<div style="font-size:12px;color:var(--text-secondary);">NSFW / Private characters cannot publish to the public feed. Generated media stays strictly in this personal profile.</div>' : ''}
+        ${isOffline ? '<div style="font-size:0.78rem;color:var(--text-secondary);">Full uncensored LLM &amp; Image Generator active in your Chat List &amp; Profile. Never published to public feeds.</div>' : ''}
       </div>
       <button type="button" class="sheet-action-row" id="act-poke-dm">
         <span class="sheet-action-icon">${iconSvg('spark')}</span>
@@ -2012,7 +2056,7 @@ async function createLiveAiPost(persona, direction = '', { taggedPersona = null,
 
   showToast(
     forcePrivate
-      ? `Generating private offline snapshot for ${persona.name}...`
+      ? `Generating private AI photo for ${persona.name} (personal profile only)...`
       : taggedPersona
         ? `Creating ${isGroupPhoto ? 'group selfie' : 'post'} with ${persona.name} & @${taggedPersona.username}...`
         : `Generating post for ${persona.name}...`,
@@ -2062,7 +2106,7 @@ async function createLiveAiPost(persona, direction = '', { taggedPersona = null,
         imageUrl,
         artGradient: persona.accentGradient,
         artTag: isPrivatePost
-          ? 'Private Offline Snapshot'
+          ? 'Personal Private Photo'
           : imageUrl
             ? taggedPersona
               ? `Group Photo · ${persona.name} & @${taggedPersona.username}`
@@ -2079,7 +2123,7 @@ async function createLiveAiPost(persona, direction = '', { taggedPersona = null,
     });
 
     if (isPrivatePost) {
-      showToast(`Saved privately to ${persona.name}'s offline profile (not published online).`, 4000);
+      showToast(`Saved to ${persona.name}'s Personal Gallery (unpublished).`, 4000);
       pushRoute({ view: 'profile', personaId: persona.id });
     } else {
       if (imageUrl) {
@@ -2740,7 +2784,7 @@ function renderBotSettings(headerEl, mainEl, personaId) {
         target.isNsfw = true;
         target.visibility = 'private';
         target.offlineOnly = true;
-        target.status = 'offline';
+        target.status = 'online';
         // Unpublish any existing posts from public feeds immediately
         s.posts.forEach((p) => {
           if (p.personaId === personaId) p.isPrivate = true;
@@ -2749,7 +2793,7 @@ function renderBotSettings(headerEl, mainEl, personaId) {
     });
     showToast(
       nowFlagged
-        ? 'NSFW terms detected — character switched to Private Offline mode & removed from public feeds.'
+        ? 'NSFW terms detected — character switched to Personal Private mode (live in Chat & Profile, unpublished from public feeds).'
         : 'Dragonfly updated',
       3800
     );

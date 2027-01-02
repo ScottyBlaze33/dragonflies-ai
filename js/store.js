@@ -461,6 +461,10 @@ function mergeWithDefaults(parsed) {
     if (seed && !existing.avatarUrl && seed.avatarUrl) {
       existing.avatarUrl = seed.avatarUrl;
     }
+    // Keep personal/private characters live in your own chat list (unpublished, not offline)
+    if (existing.isMine && existing.status === 'offline') {
+      existing.status = 'online';
+    }
   }
   for (const seedDf of INITIAL_STATE.dragonflies) {
     if (!seedDf.isMine && !existingIds.has(seedDf.id)) {

@@ -288,8 +288,8 @@ export function openCloneWizard(onCreated, onRequireUpgrade) {
       isNsfw: mod.lockedByKeyword,
       visibility: mod.isPrivate ? 'private' : 'public',
       offlineOnly: mod.isPrivate,
-      status: mod.isPrivate ? 'offline' : 'online',
-      location: mod.isPrivate ? 'Private Offline Space' : store.state.user.location || 'Everywhere',
+      status: 'online',
+      location: mod.isPrivate ? 'Personal Space' : store.state.user.location || 'Everywhere',
       artStyle: draft.artStyle,
       category: resolvedCategory,
       bio: draft.story.trim().slice(0, 120),
@@ -316,10 +316,10 @@ export function openCloneWizard(onCreated, onRequireUpgrade) {
             {
               id: `msg-${Date.now()}`,
               sender: 'them',
-              body: `Hey @${s.user.username} — your Private Offline Clone (${newClone.name}) is ready! I stay completely private and won't post publicly.`,
+              body: `Hey @${s.user.username} — your Personal Private Clone (${newClone.name}) is ready in your Chat List & Profile! Chat live or generate private AI photos anytime (never published publicly).`,
               createdAt: Date.now(),
               branches: [
-                `Hey @${s.user.username} — your Private Offline Clone (${newClone.name}) is ready! I stay completely private and won't post publicly.`,
+                `Hey @${s.user.username} — your Personal Private Clone (${newClone.name}) is ready in your Chat List & Profile! Chat live or generate private AI photos anytime (never published publicly).`,
               ],
               branchIndex: 0,
             },
